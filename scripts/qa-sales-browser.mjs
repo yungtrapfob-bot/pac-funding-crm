@@ -296,9 +296,9 @@ try {
       await admin.goto(base + '/admin/processing/responses?deal=' + deal);
       const importButton = admin.getByRole('button', { name:'Import funder replies' });
       await importButton.click();
-      await admin.getByRole('status').getByText(/Examined 2 messages/).waitFor();
+      await admin.getByRole('status').filter({ hasText: /^2 new replies\./ }).waitFor();
       await importButton.click();
-      await admin.getByRole('status').getByText(/Examined 2 messages/).waitFor();
+      await admin.getByRole('status').filter({ hasText: /^0 new replies\./ }).waitFor();
       const mockRows = must(await service.from('processing_funder_responses').select('id,proposal,status').in('proposed_submission',logs.map(row => row.id)));
       assert.equal(mockRows.length,2);
       assert.ok(mockRows.every(row => row.status === 'review'));

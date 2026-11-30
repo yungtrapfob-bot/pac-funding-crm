@@ -1,10 +1,12 @@
+import { ProcessingHistory } from '@/components/deals/processing-history';
+import type { RoutingEvidence } from '@/lib/routing-evidence';
 import { ProcessingFinancials } from '@/components/deals/processing-financials';
 import { analysisMode } from '@/lib/document-analysis-provider';
 import type { FinancialSummary } from '@/lib/document-analysis';
 import { emailMode } from '@/lib/email-provider';
 import { originalFilename, selectedPackageFiles } from '@/lib/funder-submissions';
 import { readFunderInventory } from '@/lib/funder-inventory';
-import { reviewedStatementMonths } from '@/lib/reviewed-statement-months';
+import { getRoutingEvidence } from '@/lib/routing-evidence';
 import { evaluateProcessingFunders } from '@/lib/processing-routing';
 import { DealStageControls } from '@/components/deals/deal-stage-controls';
 import { ApplicationDocumentReview, UploadDocumentsButton } from '@/components/deals/application-document-review';
@@ -181,13 +183,13 @@ export default async function DealDetailPage({
     deal.internal_notes,
   );
   const [underwriting, analyses, coverage] = isAdmin ? await Promise.all([
-    supabase.from('processing_underwriting').select('average_daily_balance,negative_days').eq('deal_id',deal.id).maybeSingle(),
+    supabase.from('processing_underwriting').select('average_daily_balance,negative_days,reviewed_at,history_recorded_at,history_source').eq('deal_id',deal.id).maybeSingle(),
     supabase.from('processing_document_analyses').select('id,status,summary,document_ids,version,created_at')
       .eq('deal_id',deal.id).order('created_at',{ ascending:false }).limit(10),
-    reviewedStatementMonths(supabase, [deal.id]),
-  ]) : [{ data: null }, { data: [] }, new Map<string, number>()];
+    getRoutingEvidence(supabase, [deal.id]),
+  ]) : [{ data: null }, { data: [] }, new Map<string, RoutingEvidence>()];
   const reviewed = underwriting.data;
-  const routingResults = evaluateProcessingFunders(funders, { ...deal, verified_statement_months: coverage.get(deal.id), negative_days: reviewed?.negative_days, underwriting_reviewed: Boolean(reviewed) });
+  const routingResults = evaluateProcessingFunders(funders, { ...deal, ...coverage.get(deal.id), negative_days: reviewed?.negative_days, underwriting_reviewed: Boolean(reviewed) });
   const field = (value: string | number | null | undefined) => value == null ? '' : String(value);
   const reviewedField = (value: number | null | undefined) => !reviewed && value === 0 ? '' : field(value);
   const financeValues = {
@@ -199,10 +201,14 @@ export default async function DealDetailPage({
   };
   const workspaceClosed = Boolean(deal.archived_at) || ['lost','funded'].includes(queueStage);
   const analysisStatus = ({ needs_review:'Needs review', analyzing:'Analyzing', complete:'Analysis complete', failed:'Analysis failed' } as Record<string,string>)[analyses.data?.[0]?.status ?? ''] ?? 'Analysis pending';
-  const financialPanel = isAdmin && <ProcessingFinancials key={deal.id} dealId={deal.id}
+  const financialPanel = isAdmin && <><ProcessingFinancials key={deal.id} dealId={deal.id}
     company={deal.business_name} initial={financeValues}
     runs={(analyses.data ?? []).map(run => ({ ...run, summary: run.summary as FinancialSummary | null }))}
-    mode={analysisMode()} readOnly={workspaceClosed} />;
+    mode={analysisMode()} readOnly={workspaceClosed} />
+    {reviewed && !workspaceClosed && <ProcessingHistory key={reviewed.reviewed_at + (reviewed.history_recorded_at ?? '')}
+      dealId={deal.id} version={reviewed.reviewed_at} recordedAt={reviewed.history_recorded_at}
+      facts={coverage.get(deal.id)?.adverse_history} source={coverage.get(deal.id)?.adverse_history ? reviewed.history_source : ''} />}
+    </>;
   const submissionsPanel = isAdmin && <FunderSubmissionsWorkspace dealId={deal.id} previews={submissionPreviews} routingResults={routingResults}
     documents={selectedPackageFiles(fileRows, fileRows.map(file => file.id)).filter(file => !['application', 'statement'].includes(file.file_type ?? ''))
       .map(file => ({ id: file.id, fileType: file.file_type, filename: originalFilename(file.path) }))}

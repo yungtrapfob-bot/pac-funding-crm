@@ -1,3 +1,5 @@
+import { providerPilotEnvironment } from './provider-pilot.ts';
+
 export type EmailAttachment = { filename: string; contentType?: string | null; bytes: ArrayBuffer };
 export type EmailPackage = { to: string; cc?: string | null; bcc?: string | null; subject: string; body: string; attachments: EmailAttachment[]; idempotencyKey: string };
 export type EmailSendResult = { messageId: string };
@@ -21,7 +23,7 @@ function hasRestrictedPilotSettings() {
 
 export function emailMode() {
   if (process.env.FUNDER_EMAIL_PROVIDER === 'test' && process.env.FUNDER_SUBMISSION_TEST_RECIPIENT) return 'test';
-  if (process.env.FUNDER_EMAIL_PROVIDER === 'resend-pilot' && process.env.VERCEL_ENV === 'preview'
+  if (process.env.FUNDER_EMAIL_PROVIDER === 'resend-pilot' && providerPilotEnvironment()
     && process.env.RESEND_API_KEY && hasRestrictedPilotSettings()) return 'resend-pilot';
   if (process.env.FUNDER_EMAIL_PROVIDER === 'resend' && process.env.FUNDER_EMAIL_LIVE_ENABLED === 'true'
     && process.env.RESEND_API_KEY && process.env.FUNDER_EMAIL_FROM) return 'resend';

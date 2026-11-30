@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import type { AdverseHistory } from '@/lib/adverse-history';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -17,12 +18,13 @@ type DealInputState = {
   timeInBusinessMonths: string;
   nsfCount: string;
   negativeDays: string;
+  verifiedStatementMonths: string;
   requestedAmount: string;
   depositsPerMonth: string;
   fico: string;
 };
 
-export const DEFAULT_DEAL_INPUTS: DealInputState = {
+const DEFAULT_DEAL_INPUTS: DealInputState = {
   industry: 'supplements',
   state: 'NJ',
   position: '1',
@@ -30,6 +32,7 @@ export const DEFAULT_DEAL_INPUTS: DealInputState = {
   timeInBusinessMonths: '36',
   nsfCount: '0',
   negativeDays: '',
+  verifiedStatementMonths: '',
   requestedAmount: '',
   depositsPerMonth: '2',
   fico: '800'
@@ -81,7 +84,7 @@ function inputLabel(label: string, children: ReactNode) {
   );
 }
 
-export function FunderMasterTable({ funders, initialSearch = '', initialDealInputs = DEFAULT_DEAL_INPUTS, dealContextLabel, dealId }: { funders: Funder[]; initialSearch?: string; initialDealInputs?: DealInputState; dealContextLabel?: string; dealId?: string }) {
+export function FunderMasterTable({ funders, initialSearch = '', initialDealInputs = DEFAULT_DEAL_INPUTS, dealContextLabel, dealId, adverseHistory }: { funders: Funder[]; initialSearch?: string; initialDealInputs?: DealInputState; dealContextLabel?: string; dealId?: string; adverseHistory?: AdverseHistory }) {
   const [dealInputs, setDealInputs] = useState(initialDealInputs);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [search, setSearch] = useState(initialSearch);
@@ -96,10 +99,13 @@ export function FunderMasterTable({ funders, initialSearch = '', initialDealInpu
     timeInBusinessMonths: parseNullableNumber(dealInputs.timeInBusinessMonths),
     nsfCount: parseNullableNumber(dealInputs.nsfCount),
     negativeDays: parseNullableNumber(dealInputs.negativeDays),
+    verifiedStatementMonths: parseNullableNumber(dealInputs.verifiedStatementMonths),
+    adverseHistory: dealId && Object.keys(initialDealInputs).every(key =>
+      dealInputs[key as keyof DealInputState] === initialDealInputs[key as keyof DealInputState]) ? adverseHistory : undefined,
     requestedAmount: parseNullableNumber(dealInputs.requestedAmount),
     depositsPerMonth: parseNullableNumber(dealInputs.depositsPerMonth),
     fico: parseNullableNumber(dealInputs.fico)
-  }), [dealInputs]);
+  }), [dealInputs, initialDealInputs, adverseHistory, dealId]);
 
   const results = useMemo(() => evaluateFunders(funders, routingDeal), [funders, routingDeal]);
   const funderById = useMemo(() => new Map(funders.map(funder => [funder.id, funder])), [funders]);
@@ -162,6 +168,7 @@ export function FunderMasterTable({ funders, initialSearch = '', initialDealInpu
           {inputLabel('Time in Business (months)', <Input inputMode="numeric" value={dealInputs.timeInBusinessMonths} onChange={(e) => updateInput('timeInBusinessMonths', e.target.value)} placeholder="18" />)}
           {inputLabel('NSFs (monthly)', <Input inputMode="numeric" value={dealInputs.nsfCount} onChange={(e) => updateInput('nsfCount', e.target.value)} placeholder="4" />)}
           {inputLabel('Negative days (monthly)', <Input inputMode="numeric" value={dealInputs.negativeDays} onChange={(e) => updateInput('negativeDays', e.target.value)} />)}
+          {inputLabel('Verified statement months', <Input type="number" min="0" max="24" value={dealInputs.verifiedStatementMonths} onChange={(e) => updateInput('verifiedStatementMonths', e.target.value)} />)}
           {inputLabel('Funding Amount Requested', <Input inputMode="numeric" value={dealInputs.requestedAmount} onChange={(e) => updateInput('requestedAmount', e.target.value)} placeholder="60000" />)}
           {inputLabel('Deposits / Month', <Input inputMode="numeric" value={dealInputs.depositsPerMonth} onChange={(e) => updateInput('depositsPerMonth', e.target.value)} placeholder="5" />)}
           {inputLabel('Credit Score (FICO)', <Input inputMode="numeric" value={dealInputs.fico} onChange={(e) => updateInput('fico', e.target.value)} placeholder="650" />)}

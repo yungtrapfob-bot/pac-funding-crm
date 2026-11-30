@@ -38,6 +38,12 @@ select 'Document review stores verified months and only the importer can commit 
     and has_function_privilege('service_role','public.crm_commit_gmail_page(text,bigint,jsonb,jsonb)','EXECUTE')
     and not has_function_privilege('authenticated','public.crm_commit_gmail_page(text,bigint,jsonb,jsonb)','EXECUTE')
     and not has_function_privilege('anon','public.crm_commit_gmail_page(text,bigint,jsonb,jsonb)','EXECUTE')
+    then 'PASS' else 'FAIL' end
+union all
+select 'Reviewed background evidence is admin-controlled',
+  case when has_function_privilege('authenticated','public.crm_review_processing_history(uuid,timestamptz,timestamptz,jsonb,text)','EXECUTE')
+    and not has_function_privilege('anon','public.crm_review_processing_history(uuid,timestamptz,timestamptz,jsonb,text)','EXECUTE')
+    and not has_table_privilege('authenticated','public.processing_underwriting','UPDATE')
     then 'PASS' else 'FAIL' end;
 
 select count(*) as total, count(*) filter (where is_active) as active,

@@ -44,9 +44,10 @@ export function ProcessingFinancials({ dealId, initial, company, runs, mode, rea
       ...values,
       revenue: averages?.qualifyingRevenue == null ? values.revenue : String(averages.qualifyingRevenue / 100),
       balance: averages?.dailyBalance == null ? values.balance : String(averages.dailyBalance / 100),
-      deposits: averages?.deposits == null ? values.deposits : String(averages.deposits),
-      nsfs: averages?.nsfs == null ? values.nsfs : String(averages.nsfs),
-      negativeDays: averages?.negativeDays == null ? values.negativeDays : String(averages.negativeDays),
+      deposits: averages ? String(Math.min(...report.months.map(month => month.depositCount))) : values.deposits,
+      nsfs: averages ? String(Math.max(...report.months.map(month => month.nsfs))) : values.nsfs,
+      negativeDays: averages && report.months.every(month => month.negativeDays !== null)
+        ? String(Math.max(...report.months.map(month => month.negativeDays!))) : values.negativeDays,
       requested: application?.requested_cents == null ? values.requested : String(application.requested_cents / 100),
       industry: application?.industry ?? values.industry,
       state: application?.state ?? values.state,
@@ -125,7 +126,7 @@ export function ProcessingFinancials({ dealId, initial, company, runs, mode, rea
       work(() => saveProcessingUnderwriting(dealId, approve ? run?.id ?? null : null, data),
         approve ? 'Reviewed inputs saved and routing refreshed.' : 'Underwriting saved and routing refreshed.');
     }}>
-      <p className="text-xs text-muted-foreground">Review each value. A blank field records unknown and zero records an observed zero.</p>
+      <p className="text-xs text-muted-foreground">Review each value. For monthly limits, suggestions use the lowest deposit count and the highest NSF and negative-day counts. Leave unverified fields blank.</p>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {(Object.keys(fields) as (keyof typeof fields)[]).map(field => <label key={field} className="grid gap-1 text-xs font-medium">
           {fields[field]}<Input name={field} value={values[field]} disabled={readOnly || pending}

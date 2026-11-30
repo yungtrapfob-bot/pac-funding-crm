@@ -54,7 +54,7 @@ export function ProcessingReplyReview({ dealId, mode, replies, submissions }: {
         {reply.reviewed_kind && <p>Recorded · {reply.reviewed_kind.replaceAll('_', ' ')}
           {reply.reviewed_details && ` · ${reply.reviewed_details}`}
           {reply.reviewed_origination_fee != null && ` · Origination fee $${reply.reviewed_origination_fee}`}</p>}
-        {(reply.proposal.conditional || reply.proposal.mismatch) && <p className="text-amber-900">Review conditional language or inconsistent figures before applying terms.</p>}
+        {(reply.proposal.conditional || reply.proposal.mismatch) && <p className="text-amber-900">{reply.proposal.reviewReason ?? 'Verify the terms in the original message.'}</p>}
         <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded bg-muted/30 p-2 text-xs">{reply.excerpt}</pre>
         {reply.status === 'review' && <form className="space-y-2" onSubmit={event => {
           event.preventDefault();

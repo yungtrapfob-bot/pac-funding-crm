@@ -73,6 +73,8 @@ export function gmailProcessingMailbox() {
         throw new Error('Authorize the processing@paragonaltcap.com Gmail mailbox.');
       }
       const label = process.env.PROCESSING_GMAIL_LABEL_ID ?? '';
+      const selected = await read('/labels/'+encodeURIComponent(label)+'?fields=id,type') as {id?:string;type?:string};
+      if (selected.id !== label || selected.type !== 'user') throw new Error('Choose a dedicated user-created Gmail label.');
       const page = await gmailPage(read,cursor,profile.historyId ?? '',label);
       const messages: FunderMessage[] = [];
       async function readMessage(id: string) {

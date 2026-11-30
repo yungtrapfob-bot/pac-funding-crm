@@ -16,31 +16,43 @@ const fieldClass = 'grid gap-1 text-xs font-medium';
 
 function changedFields(entry: HistoryEntry) {
   if (!entry.previous_guideline) return 'Funder added';
-  return Object.keys(entry.saved_guideline)
-    .filter(key => key !== 'updated_at' && JSON.stringify(entry.previous_guideline?.[key]) !== JSON.stringify(entry.saved_guideline[key]))
-    .map(key => key in guidelineTextFields ? guidelineTextFields[key as keyof typeof guidelineTextFields]
-      : key in guidelineNumberFields ? guidelineNumberFields[key as keyof typeof guidelineNumberFields].label
-      : key === 'is_active' ? 'Active status' : 'Supplemental guidelines')
-    .join(', ') || 'Source noted';
+  const changes: string[] = [];
+  for (const key of Object.keys(entry.saved_guideline)) {
+    if (key === 'updated_at' || JSON.stringify(entry.previous_guideline[key]) === JSON.stringify(entry.saved_guideline[key])) continue;
+    if (key in guidelineTextFields) changes.push(guidelineTextFields[key as keyof typeof guidelineTextFields]);
+    else if (key in guidelineNumberFields) changes.push(guidelineNumberFields[key as keyof typeof guidelineNumberFields].label);
+    else if (key === 'is_active') changes.push('Active status');
+    else if (key === 'guideline_overrides') {
+      const before = (entry.previous_guideline[key] ?? {}) as Record<string,string>;
+      const after = (entry.saved_guideline[key] ?? {}) as Record<string,string>;
+      for (const rule of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        if (before[rule] !== after[rule]) changes.push(rule);
+      }
+    }
+  }
+  return [...new Set(changes)].join(', ') || 'Source noted';
 }
 
-export function FunderGuidelineEditor({ funder, history, saved, error }: {
-  funder?: Funder; history: HistoryEntry[]; saved?: boolean; error?: string;
+export function FunderGuidelineEditor({ funder, history, saved, error, dealId }: {
+  funder?: Funder; history: HistoryEntry[]; saved?: boolean; error?: string; dealId?: string;
 }) {
   return <section id="guideline-editor" className="space-y-3 rounded-xl border bg-card p-4 text-sm">
     <h2 className="font-semibold">{funder ? `Edit ${funder.funder_name} guidelines` : 'Add funder or program'}</h2>
     {saved && <p role="status" className="rounded bg-emerald-50 p-2 text-emerald-800">Guideline saved.</p>}
     {error && <p role="alert" className="rounded bg-red-50 p-2 text-red-800">{error}</p>}
     <form action={saveFunderGuideline} className="space-y-3">
+      <input type="hidden" name="deal_id" value={dealId ?? ''} />
       <input type="hidden" name="target_id" value={funder?.id ?? ''} />
       <input type="hidden" name="expected_updated_at" value={funder?.updated_at ?? ''} />
       {!funder && <label className={`${fieldClass} sm:max-w-sm`}>
         Funder or program name<input className={inputClass} name="funder_name" maxLength={150} required />
       </label>}
+      <p className="text-xs text-muted-foreground">For limits and supplemental rules, enter a number or the exact guideline wording. A blank override uses the source value shown in the field. Enter “Unknown” to mark a rule unverified.</p>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-        {Object.entries(guidelineNumberFields).map(([field, limits]) => <label key={field} className={fieldClass}>
-          {limits.label}<input className={inputClass} name={field} type="number" min={limits.min} max={limits.max} step={limits.step}
-            defaultValue={funder?.[field as keyof typeof guidelineNumberFields] ?? ''} />
+        {Object.entries(guidelineNumberFields).map(([field, limit]) => <label key={field} className={fieldClass}>
+          {limit.label}<input className={inputClass} name={field} maxLength={1000}
+            placeholder={funder?.originalMatrix?.[limit.matrix] || String(funder?.[field as keyof typeof guidelineNumberFields] ?? 'Unspecified')}
+            defaultValue={funder?.guideline_overrides?.[limit.matrix] ?? ''} />
         </label>)}
       </div>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">

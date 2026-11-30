@@ -1,6 +1,9 @@
 import { evaluateFunders, type FunderMasterRecord } from './funder-routing.ts';
 
+import type { AdverseHistory } from './adverse-history.ts';
+
 type UnderwritingDeal = {
+  adverse_history?: AdverseHistory;
   verified_statement_months?: number | null;
   monthly_revenue?: number | null; time_in_business_months?: number | null;
   fico?: number | null; positions?: number | null; nsf_count?: number | null;
@@ -13,6 +16,7 @@ export function routingInputs(deal: UnderwritingDeal) {
   const financial = (value?: number | null) => deal.underwriting_reviewed && value === 0 ? 0 : positive(value);
   const legacyRequest = deal.internal_notes?.match(/Requested funding amount:\s*\$?([\d,]+(?:\.\d+)?)/i)?.[1];
   return {
+    adverseHistory: deal.underwriting_reviewed ? deal.adverse_history : undefined,
     verifiedStatementMonths: deal.verified_statement_months ?? null,
     monthlyRevenue: financial(deal.monthly_revenue),
     timeInBusinessMonths: positive(deal.time_in_business_months),
@@ -29,5 +33,5 @@ export function routingInputs(deal: UnderwritingDeal) {
 }
 
 export function evaluateProcessingFunders(funders: FunderMasterRecord[], deal: UnderwritingDeal) {
-  return evaluateFunders(funders.filter(funder => funder.is_active !== false), routingInputs(deal));
+  return evaluateFunders(funders.filter(funder => (funder.masterActive ?? funder.is_active) !== false), routingInputs(deal));
 }

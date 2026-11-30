@@ -8,7 +8,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { emailMode, EmailRejected, getEmailProvider } from '@/lib/email-provider';
 import { readFunderInventory } from '@/lib/funder-inventory';
 import { buildPreview, downloadAttachments, selectedPackageFiles } from '@/lib/funder-submissions';
-import { reviewedStatementMonths } from '@/lib/reviewed-statement-months';
+import { getRoutingEvidence } from '@/lib/routing-evidence';
 import { evaluateProcessingFunders } from '@/lib/processing-routing';
 
 const inputSchema = z.object({
@@ -28,13 +28,13 @@ async function loadPackages(input: z.input<typeof inputSchema>) {
     supabase.from('deal_files').select('*').eq('deal_id', dealId).order('id'),
     supabase.from('funder_submission_logs').select('*').eq('deal_id', dealId).order('submitted_at', { ascending: false }),
     supabase.from('processing_underwriting').select('negative_days').eq('deal_id',dealId).maybeSingle(),
-    reviewedStatementMonths(supabase, [dealId]),
+    getRoutingEvidence(supabase, [dealId]),
   ]);
   if (dealError || !deal || fileError || logError || underwriting.error) throw new Error('The deal or its submission data is unavailable.');
   if (deal.archived_at || deal.sales_lost || ['Funded','Killed','KIF'].includes(deal.current_stage)) {
     throw new Error('This deal is closed for submissions.');
   }
-  const fitById = new Map(evaluateProcessingFunders(funders, { ...deal, verified_statement_months: coverage.get(dealId), negative_days: underwriting.data?.negative_days, underwriting_reviewed: Boolean(underwriting.data) }).map(result => [result.funderId, result.fit]));
+  const fitById = new Map(evaluateProcessingFunders(funders, { ...deal, ...coverage.get(dealId), negative_days: underwriting.data?.negative_days, underwriting_reviewed: Boolean(underwriting.data) }).map(result => [result.funderId, result.fit]));
   const packages = targets.map(target => {
     const funder = funders.find(row => row.id === target.id);
     if (!funder || !funder.is_active || funder.configurationAmbiguous) throw new Error('A selected funder is unavailable.');

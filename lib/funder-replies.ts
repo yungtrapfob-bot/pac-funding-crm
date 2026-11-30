@@ -1,3 +1,5 @@
+import { pacificDate } from './pacific-time.ts';
+
 export type FunderMessage = {
   id: string; sender: string; subject: string; text: string;
   references: string[]; senderVerified: boolean;
@@ -27,9 +29,42 @@ export function matchFunderReply(message: FunderMessage, sent: SentSubmission[],
   };
 }
 
-export function extractFunderReply(message: FunderMessage) {
-  const text = message.text.slice(0,4000).split(/^\s*(?:On .{1,240} wrote:|[- ]{2,}(?:Original Message|Forwarded message)[- ]*|From:\s+.*<[^>]+>)\s*$/im)[0]
-    .split(/\r?\n/).filter(line=>!/^\s*>/.test(line)).join('\n');
+const offerTerms = /\b(?:approv(?:e|ed|al|als|ing)|offer(?:s|ed)?|fund(?:ing)?|terms|payback|advance)\b/i;
+const adverseLanguage = /\b(?:expired|lapsed|rescinded|revoked|withdr(?:awn|ew|aw(?:ing|al)?)|retract(?:ed|ing)?|cancel(?:l?ed|l?ing)?|(?:offer|approval|terms) (?:is |are |was |were |has been )?(?:void|pulled|dead)|pull(?:ed|ing)? (?:the|our|this) (?:offer|approval)|off the table|no longer (?:valid|available|approved|open|on (?:the )?table)|not (?:valid|available|an approval|approved)|past (?:its |the )?expir(?:y|ation))\b/i;
+const conditionalLanguage = /\b(?:subject to|contingent (?:on|upon)|provided (?:that|we|it)|as long as|only if|tentative(?:ly)?|pending (?:review|verification|approval|final|underwriting)|condition(?:al|ally)|pre[- ]?qualif\w*|pre[- ]?approv\w*|indicative|hypothetical(?:ly)?|illustrative|for (?:example|illustration)|marketing only|up to\s*\$)/i;
+const uncertainDecision = /\b(?:if|unless|assuming|suppose|supposing|hypothetically|whether|might|could|would|may|possibly|potential(?:ly)?|previous(?:ly)?|originally|last (?:week|month|year)|used to|requested|seeking)\b/i;
+const negativeDecision = /\b(?:cannot|can['’]t|won['’]t|unable to|did not|didn['’]t|not (?:able to|yet)|never|no longer)\s+(?:approve|offer|fund|extend|honou?r|proceed|move forward)|\b(?:not|never|no longer) (?:an? )?(?:firm |final )?(?:approved|approval|offer|declined)\b/i;
+const quoteBoundary = /^\s*(?:On .{1,300} wrote:|[- ]{2,}(?:Original Message|Forwarded message)[- ]*|Begin forwarded message:|From:\s+.+)\s*$/im;
+
+function expirationDate(raw: string): string | null {
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(raw);
+  const value = iso ? raw : us ? [us[3], us[1].padStart(2, '0'), us[2].padStart(2, '0')].join('-') : null;
+  if (!value) return null;
+  const epoch = Date.parse(value + 'T00:00:00Z');
+  return Number.isFinite(epoch) && new Date(epoch).toISOString().startsWith(value + 'T') ? value : null;
+}
+
+function offerWarning(text: string, subject: string, expiration: string | null, today: string) {
+  const context = subject + '\n' + text;
+  if (adverseLanguage.test(context)) return 'The message refers to expired, withdrawn, or unavailable terms.';
+  if (expiration && expiration < today) return 'The stated offer expiration date has passed.';
+  if (conditionalLanguage.test(context) || negativeDecision.test(context)) return 'The message qualifies or negates the offer.';
+  // Keep a question about closing documents separate from a question about approval.
+  // Decimal points inside quoted rates must not split a decision sentence.
+  const sentences = context.match(/(?:[^.!?\n]|(?<=\d)\.(?=\d))+[.!?]?/g) ?? [];
+  if (sentences.some(sentence => offerTerms.test(sentence) && (sentence.trimEnd().endsWith('?') ||
+      uncertainDecision.test(sentence) || /^(?:can|should|is|are|was|please confirm|please check)\b.*\b(?:we|you|they|it|this)\b/i.test(sentence.trim())))) {
+    return 'The message asks about or describes a possible or prior offer.';
+  }
+  return null;
+}
+
+type ReplyText = { text: string; subject?: string };
+
+export function extractFunderReply(message: ReplyText, now = new Date()) {
+  const text = message.text.slice(0, 4000).split(quoteBoundary)[0]
+    .split(/\r?\n/).filter(line => !/^\s*>/.test(line)).join('\n');
   const values = new Map<string, string>();
   const conflictingFields = new Set<string>();
   for (const line of text.split(/\r?\n/)) {
@@ -43,14 +78,37 @@ export function extractFunderReply(message: FunderMessage) {
   for (const key of conflictingFields) values.delete(key);
   const declarations = new Set([values.get('decision'), values.get('status')].filter(Boolean).map(value => value!.toLowerCase().replace(/[ -]+/g, '_')));
   const declared = [...declarations][0];
-  const conditional = /subject to|conditional(?:ly)? approv|pre[- ]?qualif|not (?:an approval|approved|declined)|marketing only|(?:might|may|could) (?:approve|offer)|up to \$|cannot approve|can['’]t approve|if (?:approved|we approve)/i.test(text);
-  const approval = /\b(?:we (?:can approve|can offer|approved|have approved)|approved(?= \$)|approved (?:for|at|amount)|approval (?:for|of))\b/i.test(text);
-  const decline = /\b(?:we (?:must |have )?decline[d]?|(?:deal|file|application) (?:was |is |has been )?declined|unable to approve)\b/i.test(text);
-  const documentRequest = /\b(?:please (?:send|provide|attach)|we (?:still )?need)\s+([^.!?\n]{3,150})/i.exec(text)?.[1]?.trim();
+  const prose = text.split(/\r?\n/).filter(line => !/^[a-z][a-z _-]{0,28}:/i.test(line)).join('\n');
+  const approval = /\b(?:we(?:['’]ve| have)? (?:can approve|can offer|approved)|(?:file|deal|application|merchant) (?:is|was|has been) approved|approved (?:for|at) \$|approval (?:for|of) \$)/i.test(prose) || /^\s*approved\s+\$/im.test(prose);
+  const decline = /\b(?:we (?:must |have )?decline[d]?|(?:deal|file|application) (?:was |is |has been )?declined|unable to approve)\b/i.test(prose);
+  const documentRequest = /\b(?:please (?:send|provide|attach)|we (?:still )?need)\s+([^.!?\n]{3,150})/i.exec(prose)?.[1]?.trim();
   const inferred: ResponseKind = approval ? 'approved' : decline ? 'declined' : documentRequest ? 'documents_requested' : 'other';
-  const decisionConflict = declarations.size > 1 || approval && decline || Boolean(declared && ((declared==='declined' && approval) || (declared==='approved' && decline)));
-  const kind: ResponseKind = conditional || decisionConflict || conflictingFields.has('decision') || conflictingFields.has('status') ? 'other'
-    : stages.find(stage=>stage===declared) ?? inferred;
+  const declaredStage = stages.find(stage => stage === declared);
+  const assertedApproval = approval || declaredStage === 'approved' || declaredStage === 'revised_approval';
+  const decisionConflict = declarations.size > 1 || conflictingFields.has('decision') || conflictingFields.has('status') ||
+    (assertedApproval && (decline || declaredStage === 'declined')) || Boolean(declared && !declaredStage);
+  const provisional = declaredStage ?? inferred;
+  const subject = message.subject ?? '';
+  const dates = [values.get('offer expiration'), values.get('expiration date')];
+  for (const match of prose.matchAll(/\b(?:expires(?: on)?|valid (?:until|through))\s+([^.!?\n]{1,60})/gi)) {
+    // Ambiguous relative or informal deadlines need confirmation. An ISO or US date
+    // may have a trailing clause; use only an unambiguous date with no time cutoff.
+    const date = /^(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})(?:\s*[,;]|$)/.exec(match[1].trim());
+    dates.push(date?.[1] ?? match[1].trim());
+  }
+  const expirations = new Set(dates.filter((date): date is string => Boolean(date)).map(expirationDate));
+  const expiration = expirations.size === 1 ? [...expirations][0] : null;
+  let reviewReason: string | null = null;
+  if (decisionConflict) reviewReason = 'The decision is unclear or contradictory.';
+  else if (message.text.length >= 4000) reviewReason = 'Only a limited excerpt of the message is available.';
+  else if (assertedApproval && ((expirations.size > 0 && !expiration) || conflictingFields.has('offer expiration') || conflictingFields.has('expiration date'))) {
+    reviewReason = 'Confirm the stated expiration date.';
+  } else if (assertedApproval || provisional === 'other') {
+    reviewReason = offerWarning(text, subject, expiration, pacificDate(now));
+  } else if (provisional === 'declined' && /\b(?:not|never) declined\b/i.test(subject + '\n' + text)) {
+    reviewReason = 'The message negates the decline.';
+  }
+  const kind: ResponseKind = reviewReason ? 'other' : provisional;
   const amount = (field: string, pattern?: RegExp) => {
     if (conflictingFields.has(field)) return null;
     const raw = values.get(field);
@@ -80,15 +138,21 @@ export function extractFunderReply(message: FunderMessage) {
   };
   const frequency = proposalText('payment frequency',frequencies);
   const term = proposalText('term',terms);
+  const originationFee = amount('origination fee');
   const inconsistentPayback = principal !== null && factor !== null && payback !== null && Math.abs(principal * factor - payback) > 1;
+  const mismatch = decisionConflict || inconsistentPayback || conflictingFields.size > 0;
+  const activeTerms = (kind === 'approved' || kind === 'revised_approval') && !mismatch;
   return {
-    kind, amount: principal, factor, payback, mismatch: decisionConflict || inconsistentPayback || conflictingFields.size > 0, conditional,
-    originationFee: amount('origination fee'),
+    kind: mismatch && assertedApproval ? 'other' as const : kind,
+    amount: activeTerms ? principal : null, factor: activeTerms ? factor : null, payback: activeTerms ? payback : null,
+    payment: activeTerms ? payment : null, frequency: activeTerms ? frequency : null, term: activeTerms ? term : null,
+    originationFee: !reviewReason && !mismatch && kind !== 'other' && kind !== 'declined' ? originationFee : null,
+    expiration: activeTerms ? expiration : null,
+    conditional: Boolean(reviewReason), mismatch,
+    reviewReason: reviewReason ?? (mismatch ? 'The stated terms disagree. Verify the figures in the original message.' : null),
     requestedDocuments: values.get('documents requested') ?? values.get('additional documents') ?? documentRequest ?? null,
     update: values.get('underwriting update') ?? values.get('update') ?? null,
-    payment, frequency,
-    term, stipulations: values.get('stipulations') ?? null,
-    declineReason: values.get('decline reason') ?? null,
-    expiration: values.get('offer expiration') ?? null,
+    stipulations: reviewReason || mismatch ? null : values.get('stipulations') ?? null,
+    declineReason: kind === 'declined' ? values.get('decline reason') ?? null : null,
   };
 }

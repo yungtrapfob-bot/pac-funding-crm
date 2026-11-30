@@ -90,7 +90,7 @@ test('live email stays disabled without opt-in and uncertain transport is distin
   assert.deepEqual(await provider.sendEmail(payload),{messageId:'synthetic-message'});
 });
 
-test('Resend pilot stays preview-only and enforces the single test recipient', async t => {
+test('Resend pilot stays disabled in production and enforces the single test recipient', async t => {
   const { emailMode, getEmailProvider, EmailRejected } = await import('../lib/email-provider.ts');
   const config = {
     FUNDER_EMAIL_PROVIDER: 'resend-pilot',
@@ -266,4 +266,43 @@ test('Gmail follows full and incremental pages, preserves arrivals, and recovers
   const reset=await gmailPage(async()=>{throw new GmailReadError(404)},delta.next,'200','QA');
   assert.deepEqual(reset.next,{phase:'full',historyId:'200'});
   await assert.rejects(gmailPage(async()=>{throw new GmailReadError(503)},last.next,'200','QA'));
+});
+
+test('expired, rescinded, hypothetical and contradictory replies cannot prefill an offer', async () => {
+  const { extractFunderReply } = await import('../lib/funder-replies.ts');
+  const now = new Date('2026-11-30T19:00:00Z');
+  const inactive = [
+    ['Last week we approved $25,000. The offer has expired.'],
+    ['We approved $25k, then withdrew the offer.'],
+    ['Can you confirm we can approve $25,000?'],
+    ['We can offer $25k, but we cannot fund this merchant.'],
+    ['If new statements were provided, we would consider an approval of $25,000.'],
+    ['We approved $25k subject to final verification.'],
+    ['Decision: approved\nApproved amount: $25,000\nOffer expiration: 2026-11-29'],
+    ['We can offer $25,000, valid until 11/28/2026.'],
+    ['Decision: approved\nApproved amount: $25,000\nOffer expiration: 2026-02-31'],
+    ['Decision: approved\nApproved amount: $25,000','Offer rescinded'],
+    ['Decision: unknown\nApproved amount: $25,000'],
+    ['We can offer $25,000. The approval was pulled.'],
+    ['We approved $25k. We cannot move forward with this file.'],
+    ['We can approve $25k. Only if the merchant verifies their deposits.'],
+    ['We approved $25k last week.'],
+    ['We can approve $25k, valid through yesterday.'],
+    ['We can approve $25k, valid until 2026-12-10.\nOffer expiration: 2026-11-28'],
+    ['We can offer $25k.\nDecision: declined'],
+    ['Decision: approved\nApproved amount: $25,000\nApproved amount: $15,000'],
+    ['We approved $25k.' + ' '.repeat(4000)],
+  ];
+  for (const [text, subject] of inactive) {
+    const proposal = extractFunderReply({ text: text+'\nPayment amount: $1,000\nFactor rate: 1.20\nTerm: 30 weeks', subject }, now);
+    assert.equal(proposal.kind, 'other', text);
+    assert.ok(proposal.reviewReason, text);
+    for (const field of ['amount','factor','payback','payment','frequency','term','expiration','originationFee']) {
+      assert.equal(proposal[field], null, field+' '+text);
+    }
+  }
+  const active = extractFunderReply({text:'We can approve $25k at a 1.20 factor, $1,000 weekly for 30 weeks. Can you send a voided check? Valid until 2026-11-30.'},now);
+  assert.deepEqual([active.kind,active.amount,active.factor,active.payment,active.expiration],['approved',25000,1.2,1000,'2026-11-30']);
+  const forwarded = extractFunderReply({text:'Please send a voided check.\nFrom: Synthetic Sender\nWe can approve $25k.'},now);
+  assert.equal(forwarded.kind,'documents_requested'); assert.equal(forwarded.amount,null);
 });

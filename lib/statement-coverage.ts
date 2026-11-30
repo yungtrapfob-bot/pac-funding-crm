@@ -1,3 +1,5 @@
+import { stateCode } from './us-states.ts';
+
 type MonthsRule = { months: number; alternative?: boolean; currentMonth?: boolean; positionSpecific?: boolean };
 type Rule = MonthsRule | 'unknown' | 'none';
 type Decision = { status: 'pass' | 'warn' | 'fail'; message: string };
@@ -50,8 +52,7 @@ export function statementCoverageDecision(
   matrix: Record<string, string>, verified: number | null | undefined, stateInput: string | null, position: number | null,
 ): Decision | null {
   if (!('Statement Months Required' in matrix) && !('Statement Months (NY/CA)' in matrix)) return null;
-  const stateText = (stateInput ?? '').trim().toLowerCase();
-  const state = stateText === 'california' ? 'ca' : stateText === 'new york' ? 'ny' : /^[a-z]{2}$/.test(stateText) ? stateText : '';
+  const state = stateCode(stateInput).toLowerCase();
   const general = generalRule((matrix['Statement Months Required'] ?? '').trim().toLowerCase(), state, position);
   const local = stateRule((matrix['Statement Months (NY/CA)'] ?? '').trim().toLowerCase(), state, general);
   if (local === 'none') return { status: 'pass', message: 'Statements are not required by this guideline.' };

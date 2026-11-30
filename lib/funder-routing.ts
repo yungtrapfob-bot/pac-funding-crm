@@ -1,3 +1,5 @@
+import { evaluateHistoryRule, type AdverseHistory } from './adverse-history.ts';
+import { stateCode } from './us-states.ts';
 import { statementCoverageDecision } from './statement-coverage.ts';
 
 export type SubmissionMethod = 'api' | 'email' | 'portal' | 'manual_portal' | 'tbd';
@@ -30,10 +32,13 @@ export type FunderMasterRecord = {
   required_document_types?: string[] | null;
   internal_submission_notes?: string | null;
   is_active?: boolean | null;
+  masterActive?: boolean;
+  manualLimitRules?: string[];
   matrix_row: MatrixRow;
 };
 
 export type DealRoutingInput = {
+  adverseHistory?: AdverseHistory;
   monthlyRevenue: number | null;
   timeInBusinessMonths: number | null;
   fico: number | null;
@@ -251,7 +256,7 @@ function stateTokens(text: string) {
 }
 
 function stateDecision(dealState: string | null, states: string | null): Reason {
-  const st = clean(dealState).toUpperCase();
+  const st = stateCode(dealState);
   if (!st) return { status: 'unknown', message: 'State not provided.' };
   if (isBlankRule(states)) return { status: 'unknown', message: 'State eligibility is not documented.' };
 
@@ -336,6 +341,7 @@ function maxFundingRule(f: FunderMasterRecord, position: number | null) {
       if (Number.isFinite(amount)) return amount;
     }
   }
+  if (/\b\d+(?:st|nd|rd|th)\s*[:=]/.test(text)) return null;
   return f.max_funding ?? maxNumber(raw);
 }
 
@@ -385,11 +391,17 @@ export function evaluateFunders(funders: FunderMasterRecord[], deal: DealRouting
 
   return funders.map((f) => {
     const reasons: Reason[] = [];
-    const revenueMinimum = getIndustryMinimum(f, deal.industry);
-    const tibMinimum = timeInBusinessRule(f, deal.industry);
+    const manualLimits = new Set(f.manualLimitRules ?? []);
+    for (const field of manualLimits) {
+      const labels: Record<string, string> = {min_monthly_revenue: 'revenue', min_time_in_business_months: 'time in business', min_fico: 'FICO', max_funding: 'funding cap'};
+      reasons.push({status: 'warn', message: `Confirm the applicable ${labels[field] ?? field} rule.`});
+    }
+    const revenueMinimum = manualLimits.has('min_monthly_revenue') ? null : getIndustryMinimum(f, deal.industry);
+    const tibMinimum = manualLimits.has('min_time_in_business_months') ? null : timeInBusinessRule(f, deal.industry);
     const ficoGuideline = f.matrix_row['Min FICO'];
     const ambiguousFico = /\d+(?:st|nd|rd|th)\s*[:/]|\b(?:prime|advance|case.by.case|mid)\b/i.test(ficoGuideline ?? '');
-    const minFico = ambiguousFico ? null : ficoRule(f, deal.industry, deal.positions);
+    const noCreditMinimum = !f.min_fico && /^(?:no min(?:imum)?(?: fico| credit)?|none \(no credit review\)|no credit score check)$/.test(clean(ficoGuideline));
+    const minFico = ambiguousFico || manualLimits.has('min_fico') ? null : ficoRule(f, deal.industry, deal.positions);
     const nsfRule = f.matrix_row['Max NSFs/Neg Days'];
     const negativeOnly = /neg(?:ative)?[ .-]*days?/i.test(nsfRule ?? '') && !/nsf/i.test(nsfRule ?? '');
     const complexNsfRule = (!negativeOnly && /neg(?:ative)?[ .-]*days?|neg\s*\/\s*nsf/i.test(nsfRule ?? ''))
@@ -397,7 +409,7 @@ export function evaluateFunders(funders: FunderMasterRecord[], deal: DealRouting
     const maxNsf = complexNsfRule ? null : maxNsfRule(nsfRule);
     if (complexNsfRule) reasons.push({ status: 'warn', message: 'Review the conditional NSF and negative-day limits.' });
     const minDeposits = minDepositRule(f.matrix_row['Min Deposits/Month'], deal.industry);
-    const maxFunding = maxFundingRule(f, deal.positions);
+    const maxFunding = manualLimits.has('max_funding') ? null : maxFundingRule(f, deal.positions);
 
     reasons.push(numericDecision(
       'Revenue',
@@ -419,7 +431,7 @@ export function evaluateFunders(funders: FunderMasterRecord[], deal: DealRouting
       (dealValue, ruleValue) => dealValue >= ruleValue
     ));
 
-    reasons.push(numericDecision(
+    reasons.push(noCreditMinimum ? {status: 'pass', message: 'Guideline explicitly has no credit minimum.'} : numericDecision(
       'FICO',
       deal.fico,
       minFico,
@@ -472,7 +484,13 @@ export function evaluateFunders(funders: FunderMasterRecord[], deal: DealRouting
     const coverage = statementCoverageDecision(f.matrix_row, deal.verifiedStatementMonths, deal.state, deal.positions);
     if (coverage) reasons.push(coverage);
     if (!isBlankRule(f.matrix_row.Defaults)) {
-      reasons.push({ status: 'warn', message: 'Verify the documented default and bankruptcy conditions.' });
+      reasons.push(evaluateHistoryRule(f.matrix_row.Defaults, deal.adverseHistory));
+    }
+    const notes = f.notes ?? f.matrix_row.Notes ?? '';
+    for (const match of notes.matchAll(/\b(\d+)(?:st|nd|rd|th) positions? (?:allowed |accepted )?(?:only )?(?:with|if|when)\b[^;.]+/gi)) {
+      if (deal.positions === Number(match[1]) || deal.positions === null) {
+        reasons.push({ status: 'warn', message: `Verify the position condition: ${match[0]}.` });
+      }
     }
     const conditionalProduct = [f.positions, f.matrix_row['Min Monthly Rev'], f.matrix_row['Max Funding']]
       .some(value => /reverse|standard mca|prime reverse|by product/i.test(value ?? ''));

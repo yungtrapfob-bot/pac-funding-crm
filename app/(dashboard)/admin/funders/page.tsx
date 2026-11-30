@@ -1,8 +1,9 @@
 import Link from 'next/link';
 import { requireRole } from '@/lib/auth';
 import { createClient } from '@/lib/supabase/server';
-import { DEFAULT_DEAL_INPUTS, FunderMasterTable } from '@/components/admin/funder-master-table';
+import { FunderMasterTable } from '@/components/admin/funder-master-table';
 import { readFunderInventory } from '@/lib/funder-inventory';
+import { getRoutingEvidence } from '@/lib/routing-evidence';
 import { routingInputs } from '@/lib/processing-routing';
 import { updateFunderSubmissionConfig } from '@/actions/funders';
 import { FunderGuidelineEditor } from '@/components/admin/funder-guideline-editor';
@@ -15,20 +16,22 @@ export default async function AdminFundersPage({ searchParams: pendingSearchPara
   const searchParams = await pendingSearchParams;
   await requireRole(['admin']);
   const supabase = await createClient();
-  const [inventory, { data: dealRows }] = await Promise.all([
+  const [inventory, { data: dealRows }, evidence] = await Promise.all([
     readFunderInventory(supabase),
     searchParams?.dealId
       ? supabase
         .from('deals')
-        .select('id,business_name,industry,state,positions,monthly_revenue,time_in_business_months,nsf_count,internal_notes,requested_amount,deposits,fico,processing_underwriting(negative_days)')
+        .select('id,business_name,industry,state,positions,monthly_revenue,time_in_business_months,nsf_count,internal_notes,requested_amount,deposits,fico,processing_underwriting(negative_days,reviewed_at)')
         .eq('id', searchParams.dealId)
         .limit(1)
-      : Promise.resolve({ data: [] })
+      : Promise.resolve({ data: [] }),
+    getRoutingEvidence(supabase,searchParams.dealId ? [searchParams.dealId] : [])
   ]);
 
   const deal = dealRows?.[0] ?? null;
+  const reviewedEvidence = deal ? evidence.get(deal.id) : undefined;
   const review = Array.isArray(deal?.processing_underwriting) ? deal.processing_underwriting[0] : deal?.processing_underwriting;
-  const routing = deal ? routingInputs({ ...deal, negative_days: review?.negative_days, underwriting_reviewed: Boolean(review) }) : null;
+  const routing = deal ? routingInputs({ ...deal, verified_statement_months: reviewedEvidence?.verified_statement_months, negative_days: review?.negative_days, underwriting_reviewed: Boolean(review) }) : null;
   const initialDealInputs = routing ? {
     industry: fieldValue(routing.industry),
     state: fieldValue(routing.state),
@@ -37,14 +40,15 @@ export default async function AdminFundersPage({ searchParams: pendingSearchPara
     timeInBusinessMonths: fieldValue(routing.timeInBusinessMonths),
     nsfCount: fieldValue(routing.nsfCount),
     negativeDays: fieldValue(routing.negativeDays),
+    verifiedStatementMonths: fieldValue(routing.verifiedStatementMonths),
     requestedAmount: fieldValue(routing.requestedAmount),
     depositsPerMonth: fieldValue(routing.depositsPerMonth),
     fico: fieldValue(routing.fico)
-  } : DEFAULT_DEAL_INPUTS;
+  } : undefined;
 
   const { funders: effectiveFunders, duplicateKeys, unmatchedConfigs } = inventory;
-  const active = effectiveFunders.filter(funder => funder.is_active);
-  const inactive = effectiveFunders.filter(funder => !funder.is_active);
+  const active = effectiveFunders.filter(funder => funder.masterActive);
+  const inactive = effectiveFunders.filter(funder => !funder.masterActive);
   const selected = effectiveFunders.find(funder => funder.id === searchParams.config);
   const editing = effectiveFunders.find(funder => funder.id === searchParams.guideline);
   const history = editing
@@ -66,23 +70,25 @@ export default async function AdminFundersPage({ searchParams: pendingSearchPara
           Compare active funders and open a row for the recorded guidelines and submission settings.
         </p>
       </div>
-      <Link href={{ pathname: '/admin/funders', query: { guideline: 'new' }, hash: 'guideline-editor' }}
+      <Link href={{ pathname: '/admin/funders', query: { guideline: 'new', dealId: deal?.id }, hash: 'guideline-editor' }}
         className="rounded-md border px-3 py-2 text-sm font-medium">Add funder</Link>
       </div>
 
-      {(editing || searchParams.guideline === 'new') && <FunderGuidelineEditor key={searchParams.guideline}
-        funder={editing} history={history?.data ?? []} saved={searchParams.guidelineSaved === '1'} error={searchParams.guidelineError} />}
+      {(editing || searchParams.guideline === 'new') && <FunderGuidelineEditor key={editing?.updated_at ?? searchParams.guideline}
+        funder={editing} dealId={deal?.id} history={history?.data ?? []} saved={searchParams.guidelineSaved === '1'} error={searchParams.guidelineError} />}
       {history?.error && <p role="alert" className="text-sm text-red-800">Guideline history could not be loaded.</p>}
 
       <section id="submission-config" className="rounded-xl border bg-card p-4 text-sm">
         <h2 className="font-semibold">Submission configuration</h2>
 
         {searchParams?.configSaved ? <p className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 p-2 text-emerald-800">Saved submission configuration for {searchParams.configSaved}.</p> : null}
-        {searchParams?.configError ? <p className="mt-3 rounded-md border border-red-200 bg-red-50 p-2 text-red-800">Unable to save submission configuration{searchParams.funder ? ` for ${searchParams.funder}` : ''}. Please review the values and try again; the detailed error was logged for admins.</p> : null}
+        {searchParams?.configError ? <p className="mt-3 rounded-md border border-red-200 bg-red-50 p-2 text-red-800">{searchParams.configError === 'stale' ? 'Another administrator saved this destination. Review the latest settings before saving.' : 'Could not save this submission configuration. Check the recipient addresses, portal URL and verification selection.'}</p> : null}
         <p className="mt-2">{effectiveFunders.length} funders · {active.length} active · {methodMissing} missing method · {emailMissing} missing recipient · {portalMissing} missing portal URL · {guidelinesMissing} missing core guidelines · {duplicateKeys.length} duplicate keys · {unmatchedConfigs} unmatched configs</p>
         <div className="mt-3 space-y-3">
           {(selected ? [selected] : []).map((funder) => (
-            <div key={funder.id} className="rounded border p-3"><h3 className="font-medium">{funder.funder_name}</h3><form action={updateFunderSubmissionConfig} className="mt-2 grid gap-2 md:grid-cols-4">
+            <div key={funder.id} className="rounded border p-3"><h3 className="font-medium">{funder.funder_name}</h3><form key={funder.configUpdatedAt ?? 'new-config'} action={updateFunderSubmissionConfig} className="mt-2 grid gap-2 md:grid-cols-4">
+              <input type="hidden" name="deal_id" value={deal?.id ?? ''} />
+              <input type="hidden" name="config_version" value={funder.configUpdatedAt ?? ''} />
               <input type="hidden" name="funder_key" value={funder.key} />
               <input type="hidden" name="funder_name" value={funder.funder_name} />
 
@@ -104,9 +110,10 @@ export default async function AdminFundersPage({ searchParams: pendingSearchPara
         </div>
       </section>
 
-      <FunderMasterTable
+      <FunderMasterTable key={deal?.id ?? 'what-if'}
         funders={active}
-        dealId={searchParams.dealId}
+        dealId={deal?.id}
+        adverseHistory={reviewedEvidence?.adverse_history}
         initialSearch={searchParams?.search || ''}
         initialDealInputs={initialDealInputs}
         dealContextLabel={deal?.business_name ? `deal ${deal.business_name}` : undefined}
