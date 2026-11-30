@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 
 const sections = [
   { label: 'Workspace', links: [{ href: '/dashboard', label: 'Dashboard' }, { href: '/hot-leads', label: 'Hot Leads' }, { href: '/deals', label: 'Deals' }, { href: '/performance', label: 'My Performance', repOnly: true }, { href: '/commissions', label: 'Commissions' }] },
-  { label: 'ADMIN', links: [{ href: '/admin', label: 'Sales Performance Center' }, { href: '/admin/pipeline', label: 'Admin Pipeline' }, { href: '/admin/processing', label: 'Processing Queue' }, { href: '/admin/funders', label: 'Funder Master' }, { href: '/admin/users', label: 'Users' }], adminOnly: true }
+  { label: 'ADMIN', links: [{ href: '/admin', label: 'Sales Performance Center' }, { href: '/admin/pipeline', label: 'Admin Pipeline' }, { href: '/admin/processing', label: 'Processing Queue' }, { href: '/admin/funders', label: 'Funder Master' }, { href: '/admin/users', label: 'Users' }, { href: '/admin/calltools', label: 'CallTools' }], adminOnly: true }
 ];
 
 export function Sidebar({ isAdmin, userName, userEmail, userRole }: { isAdmin: boolean; userName: string; userEmail: string; userRole: string }) {
