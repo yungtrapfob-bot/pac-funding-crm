@@ -21,6 +21,12 @@ export default async function HotLeadDetail({ params: pendingParams, searchParam
   const { data: lead } = await leadQuery.maybeSingle();
   if (!lead) return <p>Lead not found.</p>;
 
+  const { data: callTools, error: callToolsError } = await supabase.from('calltools_contacts').select('account_id,contact_id,agent_id,details,suppressed')
+    .eq('lead_id', lead.id).maybeSingle();
+  const contactRestricted = Boolean(callToolsError || callTools?.suppressed);
+  const callToolsFields: Record<string,string> = { address:'Address',city:'City',zip:'ZIP',website:'Website',
+    existing_lender:'Existing lender',employee_size:'Employees',best_time_to_call:'Best time to call',campaign:'Campaign',
+    lead_source:'Source',notes:'CallTools notes' };
   const historical = Boolean(lead.archived_at || lead.converted_at || lead.sales_review);
 
   const { data: activityRows } = await supabase
@@ -59,8 +65,8 @@ export default async function HotLeadDetail({ params: pendingParams, searchParam
             <h1 className="text-xl font-semibold">{lead.business_name}</h1>
             <p className="mt-1 flex flex-wrap gap-x-3 text-sm">
               <span>{lead.owner_name}</span>
-              {lead.phone && <a className="text-primary hover:underline" href={`tel:${lead.phone}`}>{lead.phone}</a>}
-              {lead.email && <a className="text-primary hover:underline" href={`mailto:${lead.email}`}>{lead.email}</a>}
+              {!contactRestricted && lead.phone && <a className="text-primary hover:underline" href={`tel:${lead.phone}`}>{lead.phone}</a>}
+              {!contactRestricted && lead.email && <a className="text-primary hover:underline" href={`mailto:${lead.email}`}>{lead.email}</a>}
             </p>
             <p className="text-sm text-muted-foreground">{lead.sales_review ? 'Conversion needs review' : lead.converted_at ? 'Converted' : lead.archived_at ? 'Archived' : lead.sales_lost ? 'Lost' : leadStages[lead.sales_stage as keyof typeof leadStages]}{lead.sales_test && ' · Test record'}</p>
           </div>
@@ -68,7 +74,7 @@ export default async function HotLeadDetail({ params: pendingParams, searchParam
             {convertedDeal ? <Link href={`/deals/${convertedDeal.id}`} className="rounded-md border border-border px-3 py-2 text-sm">View Created Deal ({convertedDeal.current_stage})</Link> : historical || lead.sales_lost ? null : <form action={startHotLeadConversion}><input type="hidden" name="hot_lead_id" value={lead.id} /><Button type="submit">Submit to processing</Button></form>}
           </div>
         </div>
-        {!historical && !lead.sales_lost && <details><summary className="cursor-pointer text-sm font-medium">Edit contact details</summary><form action={updateHotLead} className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        {!historical && !lead.sales_lost && !contactRestricted && <details><summary className="cursor-pointer text-sm font-medium">Edit contact details</summary><form action={updateHotLead} className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <input type="hidden" name="id" value={lead.id} />
           <Input name="business_name" defaultValue={lead.business_name} />
           <Input name="owner_name" defaultValue={lead.owner_name} />
@@ -82,7 +88,14 @@ export default async function HotLeadDetail({ params: pendingParams, searchParam
         </form></details>}
       </Card>
 
-      {!historical && <Card id="sales-actions"><h2 className="mb-2 text-lg font-medium">Next action</h2>
+      {callToolsError && <p role="alert">Contact restrictions could not be verified. Refresh before outreach.</p>}
+      {callTools && <Card className="space-y-1 p-3 text-sm"><h2 className="font-medium">CallTools contact</h2>
+        <p>Contact {callTools.contact_id} · Agent {callTools.agent_id}</p>
+        {callTools.suppressed && <p role="alert">Contact restricted in CallTools. Outreach and follow-up are on hold.</p>}
+        <dl>{Object.entries(callToolsFields).filter(([key])=>callTools.details[key]!=null).map(([key,label])=>
+          <div className="flex gap-2" key={key}><dt>{label}</dt><dd className="whitespace-pre-wrap">{String(callTools.details[key])}</dd></div>)}</dl>
+      </Card>}
+      {!historical && !contactRestricted && <Card id="sales-actions"><h2 className="mb-2 text-lg font-medium">Next action</h2>
         {lead.next_follow_up_date && <p className="mb-2 text-sm">Follow-up · {formatPacificDateTime(lead.next_follow_up_date)} (Pacific)</p>}
         <SalesActions entity="lead" id={lead.id} admin={profile.role === 'admin'} lost={Boolean(lead.sales_lost)}
           hasTask={Boolean(lead.next_follow_up_date)} source={lead.sales_source ?? undefined} isTest={Boolean(lead.sales_test)} />
