@@ -19,4 +19,10 @@ select 'User mapping changes go through authenticated admin checks',
     and not has_table_privilege('authenticated','public.calltools_agent_map','INSERT,UPDATE,DELETE')
     and not has_table_privilege('authenticated','public.calltools_sync_events','INSERT,UPDATE,DELETE')
     and not has_table_privilege('authenticated','public.calltools_contacts','INSERT,UPDATE,DELETE')
+    then 'PASS' else 'FAIL' end
+union all
+select 'Current restriction handling cannot be bypassed through the original import function',
+  case when not has_function_privilege('service_role','public.crm_calltools_apply_lead(bigint,bigint,jsonb)','EXECUTE')
+    and not has_function_privilege('authenticated','public.crm_calltools_apply_lead(bigint,bigint,jsonb)','EXECUTE')
+    and not has_function_privilege('anon','public.crm_calltools_apply_lead(bigint,bigint,jsonb)','EXECUTE')
     then 'PASS' else 'FAIL' end;

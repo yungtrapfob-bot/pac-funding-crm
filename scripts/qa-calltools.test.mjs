@@ -118,3 +118,12 @@ test('pagination checks every channel before release and never follows an extern
   assert.equal(result.suppressed,true);
   assert.ok(!paths.some(p=>p.includes('://')));
 });
+
+test('delivery replay checks current restrictions without reenriching an already imported lead', async()=>{
+  const allowed=source();
+  assert.equal(await readDisposition(31,config,allowed.read,now,true),null);
+  assert.ok(allowed.paths.some(p=>p.startsWith('donotcontact/')));
+  assert.ok(!allowed.paths.some(p=>p.startsWith('notes/') || p.startsWith('calendarevents/')));
+  const restricted=source({contacts:{...contact,do_not_contact:true}});
+  assert.equal((await readDisposition(31,config,restricted.read,now,true)).suppressed,true);
+});

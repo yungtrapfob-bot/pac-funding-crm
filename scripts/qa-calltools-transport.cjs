@@ -4,6 +4,7 @@ if (process.env.QA_CALLTOOLS_LOCAL_ONLY !== 'yes' || process.env.NEXT_PUBLIC_SUP
 }
 const realFetch = globalThis.fetch;
 let contactOptedOut=false;
+let replayChecks=0;
 globalThis.fetch = async function(input,options) {
   const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url);
   if (url.hostname !== 'app.calltools.io') {
@@ -20,7 +21,8 @@ globalThis.fetch = async function(input,options) {
   if (path.startsWith('historicalcalldispositions/')) {
     const id=Number(path.split('/')[1]);
     const disposition=id===13 ? 8 : 7;
-    if(id===14) contactOptedOut=true;
+    // An applied event is received again after the contact opted out in CallTools.
+    if(id===12 && ++replayChecks===2) contactOptedOut=true;
     return Response.json({...shared,id,app_user:'fixture-agent',disposition,campaign:29,created_on:new Date(1785589200000+id*60000).toISOString()});
   }
   if (path==='calldispositions/7/') return Response.json({id:7,account_id:account,name:'Add to Hot List',set_contact_dnc:false,set_phone_number_dnc:false});

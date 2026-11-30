@@ -9,4 +9,4 @@ select 'Lead lifecycle and ownership dependencies' as check_name,
 union all
 select 'CallTools migration unapplied',
   case when to_regclass('public.calltools_agent_map') is null and to_regclass('public.calltools_contacts') is null
-    and to_regclass('public.calltools_sync_events') is null then 'PASS' else 'FAIL' end;
+    and to_regclass('public.calltools_sync_events') is null and to_regprocedure('public.crm_calltools_apply_lead(bigint,bigint,jsonb)') is null then 'PASS' else 'FAIL' end;

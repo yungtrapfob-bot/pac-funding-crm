@@ -80,7 +80,9 @@ try {
   await repPage.goto(base+'/hot-leads/'+lead.id);await repPage.getByRole('heading',{name:'CallTools contact'}).waitFor();
   await repPage.getByText('Contact 1501 · Agent fixture-agent').waitFor();
   await page.goto(base+'/admin/calltools');await page.getByRole('heading',{name:'Sync failures · 0'}).waitFor();
-  assert.equal((await (await post(14)).json()).status,'suppressed');
+  assert.equal((await (await post(12)).json()).status,'suppressed');
+  assert.equal((await (await post(12)).json()).status,'suppressed');
+  assert.equal(must(await db.from('crm_sales_events').select('id').eq('lead_id',lead.id).eq('kind','lead_created')).length,1);
   await repPage.reload();await repPage.getByRole('alert').filter({hasText:'Contact restricted in CallTools'}).waitFor();
   assert.equal(await repPage.locator('a[href^="mailto:"], a[href^="tel:"]').count(),0);
   assert.equal(must(await db.from('hot_leads').select('next_follow_up_date').eq('id',lead.id).single()).next_follow_up_date,null);

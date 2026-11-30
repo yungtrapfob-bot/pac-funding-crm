@@ -73,10 +73,19 @@ begin
   assert public.crm_calltools_apply(4,17,payload)='failed';
   assert (select reason='crm_contact_restricted' from public.calltools_sync_events where event_id=17 and account_id=4);
   update public.hot_leads set outcome_tag=null,next_follow_up_date='2028-03-03T18:00:00Z' where id=lid;
+  -- A later REST read can discover DNC even on an older, already applied event.
+  assert public.crm_calltools_apply(4,10,payload||'{"suppressed":true}')='suppressed';
+  assert public.crm_calltools_apply(4,10,payload||'{"suppressed":true}')='suppressed';
+  assert (select last_event=13 and details->>'monthly_revenue'='55000' from public.calltools_contacts where lead_id=lid);
+  assert (select count(*)=1 from public.calltools_sync_events where account_id=4 and event_id=10);
   assert public.crm_calltools_apply(4,18,payload||'{"suppressed":true}')='suppressed';
   assert (select next_follow_up_date is null from public.hot_leads where id=lid);
   assert (select suppressed from public.calltools_contacts where lead_id=lid);
   assert public.crm_calltools_apply(4,19,payload)='suppressed';
+  assert public.crm_calltools_apply(4,99,payload||'{"occurred_at":"2026-11-29T12:00:00Z"}')='ignored';
+  assert public.crm_calltools_apply(4,10,payload)='suppressed';
+  assert (select suppressed and last_event=19 from public.calltools_contacts where lead_id=lid);
+  assert (select next_follow_up_date is null from public.hot_leads where id=lid);
   assert public.crm_calltools_apply(4,20,payload||'{"contact":44,"suppressed":true}')='suppressed';
   assert not exists(select from public.calltools_contacts where contact_id=44 and lead_id is not null);
   assert (select count(*)=1 from public.crm_sales_events where lead_id=lid and kind='lead_created');
@@ -93,5 +102,17 @@ select set_config('request.jwt.claim.sub','cc100010-0000-4000-8000-000000000002'
 do $$ begin assert (select count(*)=1 from public.calltools_contacts where contact_id=15); end $$;
 select set_config('request.jwt.claim.sub','cc100010-0000-4000-8000-000000000001',true);
 do $$ begin assert exists(select from public.calltools_sync_events where status='failed'); end $$;
+-- The existing authorized cleanup RPC can still delete this synthetic, unconverted lead.
+-- The source link retains its hold; delivery cannot recreate or reopen the removed lead.
+do $$ declare target uuid; begin
+  select lead_id into strict target from public.calltools_contacts where account_id=4 and contact_id=15;
+  assert public.crm_sales_manage_leads(array[target],'delete',null)=1;
+end $$;
+reset role;
+do $$ begin
+  assert (select lead_id is null and suppressed from public.calltools_contacts where account_id=4 and contact_id=15);
+  assert public.crm_calltools_apply(4,200,'{"contact":15,"agent":"agent-1","synthetic":true,"occurred_at":"2026-12-02T12:00:00Z","suppressed":false}')='suppressed';
+  assert not exists(select from public.hot_leads where business_name='QA Hot List Supply');
+end $$;
 rollback;
 select 'calltools-hot-list-acceptance-pass' as receipt;

@@ -171,7 +171,7 @@ async function registryRestricted(read: Reader, phone?: string, email?: string) 
   return false;
 }
 
-export async function readDisposition(eventId: number, config: CallToolsConfig, read: Reader, now = new Date()) {
+export async function readDisposition(eventId: number, config: CallToolsConfig, read: Reader, now = new Date(), restrictionsOnly = false) {
   id.parse(eventId);
   if (config.mode === 'pilot' && !config.pilotEvents.includes(eventId)) return null;
   const event = eventSchema.parse(await read('historicalcalldispositions/' + eventId + '/'));
@@ -197,6 +197,7 @@ export async function readDisposition(eventId: number, config: CallToolsConfig, 
   if (phones.some(p => p.do_not_contact || p.is_fdnc || p.do_not_sms) || emails.some(e => e.do_not_contact)) return blocked;
   const currentPhone = phones.find(p => p.phone_number === event.phone_number) ?? phones[0];
   if (await registryRestricted(read,currentPhone?.phone_number,emails[0]?.email)) return blocked;
+  if (restrictionsOnly) return null;
   const [notes, callbacks] = await Promise.all([
     contactRows(read,'notes',query(),noteSchema,config.account,contact.id),
     contactRows(read,'calendarevents',query({type_id:String(config.callbackType)}),callbackSchema,config.account,contact.id),
