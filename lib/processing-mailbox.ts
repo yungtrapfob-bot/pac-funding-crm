@@ -51,7 +51,7 @@ export function gmailProcessingMailbox(): ProcessingMailbox {
       });
       if (!tokenResponse.ok) throw new Error('Gmail authorization failed.');
       const token = await tokenResponse.json() as { access_token?: string; scope?: string };
-      if (!token.access_token || !token.scope?.split(' ').includes('https://www.googleapis.com/auth/gmail.readonly')) {
+      if (!token.access_token || token.scope?.trim() !== 'https://www.googleapis.com/auth/gmail.readonly') {
         throw new Error('Gmail must be authorized with the gmail.readonly scope.');
       }
       async function read(path: string) {

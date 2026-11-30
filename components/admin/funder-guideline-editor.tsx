@@ -34,9 +34,10 @@ export function FunderGuidelineEditor({ funder, history, saved, error }: {
     <form action={saveFunderGuideline} className="space-y-3">
       <input type="hidden" name="target_id" value={funder?.id ?? ''} />
       <input type="hidden" name="expected_updated_at" value={funder?.updated_at ?? ''} />
+      {!funder && <label className={`${fieldClass} sm:max-w-sm`}>
+        Funder or program name<input className={inputClass} name="funder_name" maxLength={150} required />
+      </label>}
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-        {!funder && <label className={fieldClass}>Funder or program name<input className={inputClass} name="funder_name" maxLength={150} required /></label>}
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="master_active" defaultChecked={funder?.masterActive ?? false} /> Active in routing</label>
         {Object.entries(guidelineNumberFields).map(([field, limits]) => <label key={field} className={fieldClass}>
           {limits.label}<input className={inputClass} name={field} type="number" min={limits.min} max={limits.max} step={limits.step}
             defaultValue={funder?.[field as keyof typeof guidelineNumberFields] ?? ''} />
@@ -60,7 +61,10 @@ export function FunderGuidelineEditor({ funder, history, saved, error }: {
       <label className={fieldClass}>Guideline source or reason for change
         <textarea className={inputClass} name="source_note" rows={2} maxLength={1000} required />
       </label>
-      <button className="rounded-md bg-primary px-3 py-2 text-primary-foreground" type="submit">Save guideline</button>
+      <div className="flex flex-wrap items-center gap-4">
+        <button className="rounded-md bg-primary px-3 py-2 text-primary-foreground" type="submit">Save guideline</button>
+        <label className="flex items-center gap-2"><input type="checkbox" name="master_active" defaultChecked={funder?.masterActive ?? false} /> Active in routing</label>
+      </div>
     </form>
     {funder && <details className="rounded-md border p-3">
       <summary className="cursor-pointer font-medium">Original guideline evidence</summary>

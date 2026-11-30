@@ -49,7 +49,7 @@ export function FunderSubmissionsWorkspace({ dealId, previews, routingResults, d
     <header className="flex flex-wrap items-start justify-between gap-2">
       <div>
         <h2 className="font-semibold">Recommendations and submissions</h2>
-        <p className="text-xs text-muted-foreground">Recommendations use the saved guidelines and underwriting inputs.</p>
+        <p className="text-xs text-muted-foreground">GO indicates guideline fit. The funder makes the approval decision.</p>
       </div>
       <div className="flex gap-1 text-xs">
         {Object.entries(fitNames).map(([fit, label]) => <span className={`rounded px-2 py-1 ${tones[fit]}`} key={fit}>
