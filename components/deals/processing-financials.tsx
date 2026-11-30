@@ -44,9 +44,10 @@ export function ProcessingFinancials({ dealId, initial, company, runs, mode, rea
       ...values,
       revenue: averages?.qualifyingRevenue == null ? values.revenue : String(averages.qualifyingRevenue / 100),
       balance: averages?.dailyBalance == null ? values.balance : String(averages.dailyBalance / 100),
-      deposits: averages?.deposits == null ? values.deposits : String(averages.deposits),
-      nsfs: averages?.nsfs == null ? values.nsfs : String(averages.nsfs),
-      negativeDays: averages?.negativeDays == null ? values.negativeDays : String(averages.negativeDays),
+      deposits: averages ? String(Math.min(...report.months.map(month => month.depositCount))) : values.deposits,
+      nsfs: averages ? String(Math.max(...report.months.map(month => month.nsfs))) : values.nsfs,
+      negativeDays: averages && report.months.every(month => month.negativeDays !== null)
+        ? String(Math.max(...report.months.map(month => month.negativeDays!))) : values.negativeDays,
       requested: application?.requested_cents == null ? values.requested : String(application.requested_cents / 100),
       industry: application?.industry ?? values.industry,
       state: application?.state ?? values.state,
@@ -59,7 +60,7 @@ export function ProcessingFinancials({ dealId, initial, company, runs, mode, rea
     <header className="flex flex-wrap justify-between gap-2">
       <div>
         <h2 className="font-semibold">Financial review</h2>
-        <p className="text-xs text-muted-foreground">{run ? statusNames[run.status] : 'Analysis pending'} · Provider {mode}</p>
+        <p className="text-xs text-muted-foreground">{mode === 'disabled' ? 'Automatic analysis is off. Review the statements and enter verified values below.' : <>{run ? statusNames[run.status] : 'Analysis pending'} · Provider {mode}</>}</p>
       </div>
       <Button disabled={pending || mode === 'disabled' || readOnly} onClick={() =>
         work(() => analyzeProcessingDocuments(dealId, Boolean(run)), 'Analysis request finished. Review the findings below.')}>
@@ -85,18 +86,18 @@ export function ProcessingFinancials({ dealId, initial, company, runs, mode, rea
       {!!report.months.length && <>
         <div className="overflow-x-auto rounded border border-border">
           <table className="w-full min-w-[680px] text-left text-xs">
-            <thead className="bg-muted"><tr>{['Period','Deposits','Qualifying revenue','Count','Avg daily balance','Negative days','NSFs','Suspected MCA'].map(header => <th className="p-2" key={header}>{header}</th>)}</tr></thead>
+            <thead className="bg-muted"><tr>{['Period','Deposits','Qualifying revenue','Count','Avg daily balance','Negative days','NSFs','Returns','Suspected MCA'].map(header => <th className="p-2" key={header}>{header}</th>)}</tr></thead>
             <tbody>{report.months.map(month => <tr key={month.start + month.source} className="border-t border-border">
               <td className="p-2"><Link prefetch={false} className="text-primary underline" href={`/api/deal-files/${run.document_ids[month.source]}`}>{month.start} to {month.end}</Link></td>
               <td className="p-2">{money(month.deposits)}</td><td className="p-2">{money(month.qualifyingRevenue)}</td>
               <td className="p-2">{month.depositCount}</td><td className="p-2">{money(month.averageBalance)}</td>
-              <td className="p-2">{month.negativeDays ?? 'Unavailable'}</td><td className="p-2">{month.nsfs}</td>
+              <td className="p-2">{month.negativeDays ?? 'Unavailable'}</td><td className="p-2">{month.nsfs}</td><td className="p-2">{month.returns}</td>
               <td className="p-2">{money(month.potentialMca.reduce((sum,row) => sum - row.amount,0))}</td>
             </tr>)}
             {report.averages && <tr className="border-t border-border bg-muted/30 font-medium">
               <td className="p-2">Period averages</td><td className="p-2">—</td><td className="p-2">{money(report.averages.qualifyingRevenue)}</td>
               <td className="p-2">{report.averages.deposits}</td><td className="p-2">{money(report.averages.dailyBalance)}</td>
-              <td className="p-2">{report.averages.negativeDays}</td><td className="p-2">{report.averages.nsfs}</td><td className="p-2">—</td>
+              <td className="p-2">{report.averages.negativeDays}</td><td className="p-2">{report.averages.nsfs}</td><td className="p-2">—</td><td className="p-2">—</td>
             </tr>}</tbody>
           </table>
         </div>
@@ -125,7 +126,7 @@ export function ProcessingFinancials({ dealId, initial, company, runs, mode, rea
       work(() => saveProcessingUnderwriting(dealId, approve ? run?.id ?? null : null, data),
         approve ? 'Reviewed inputs saved and routing refreshed.' : 'Underwriting saved and routing refreshed.');
     }}>
-      <p className="text-xs text-muted-foreground">Review each value. A blank field records unknown and zero records an observed zero.</p>
+      <p className="text-xs text-muted-foreground">Review each value. For monthly limits, suggestions use the lowest deposit count and the highest NSF and negative-day counts. Leave unverified fields blank.</p>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         {(Object.keys(fields) as (keyof typeof fields)[]).map(field => <label key={field} className="grid gap-1 text-xs font-medium">
           {fields[field]}<Input name={field} value={values[field]} disabled={readOnly || pending}

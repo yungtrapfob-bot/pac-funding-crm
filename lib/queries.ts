@@ -1,4 +1,5 @@
 import { readFunderInventory } from '@/lib/funder-inventory';
+import { getRoutingEvidence } from '@/lib/routing-evidence';
 import { evaluateProcessingFunders } from '@/lib/processing-routing';
 import { readPages } from '@/lib/supabase/read-pages';
 import { createClient } from '@/lib/supabase/server';
@@ -32,6 +33,7 @@ export async function getProcessingQueue(stage?: string) {
   const names = new Map(reps.map(rep => [rep.id,rep.full_name]));
   const deals = new Map();
   const ids = items.map(row => row.id);
+  const coverage = await getRoutingEvidence(supabase, ids);
   for (let offset = 0; offset < ids.length; offset += 100) {
     const { data, error } = await supabase.from('deals')
       .select('id,monthly_revenue,time_in_business_months,fico,positions,nsf_count,deposits,state,industry,requested_amount,internal_notes,processing_underwriting(negative_days)')
@@ -40,7 +42,7 @@ export async function getProcessingQueue(stage?: string) {
     for (const deal of data) {
       const linked = deal.processing_underwriting;
       const review = Array.isArray(linked) ? linked[0] : linked;
-      deals.set(deal.id, { ...deal, negative_days: review?.negative_days, underwriting_reviewed: Boolean(review) });
+      deals.set(deal.id, { ...deal, ...coverage.get(deal.id), negative_days: review?.negative_days, underwriting_reviewed: Boolean(review) });
     }
   }
   return items.map(row => {

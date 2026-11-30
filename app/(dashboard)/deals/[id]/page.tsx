@@ -1,9 +1,12 @@
+import { ProcessingHistory } from '@/components/deals/processing-history';
+import type { RoutingEvidence } from '@/lib/routing-evidence';
 import { ProcessingFinancials } from '@/components/deals/processing-financials';
 import { analysisMode } from '@/lib/document-analysis-provider';
 import type { FinancialSummary } from '@/lib/document-analysis';
 import { emailMode } from '@/lib/email-provider';
 import { originalFilename, selectedPackageFiles } from '@/lib/funder-submissions';
 import { readFunderInventory } from '@/lib/funder-inventory';
+import { getRoutingEvidence } from '@/lib/routing-evidence';
 import { evaluateProcessingFunders } from '@/lib/processing-routing';
 import { DealStageControls } from '@/components/deals/deal-stage-controls';
 import { ApplicationDocumentReview, UploadDocumentsButton } from '@/components/deals/application-document-review';
@@ -179,13 +182,14 @@ export default async function DealDetailPage({
   const requestedAmount = extractRequestedAmountFromInternalNotes(
     deal.internal_notes,
   );
-  const [underwriting, analyses] = isAdmin ? await Promise.all([
-    supabase.from('processing_underwriting').select('average_daily_balance,negative_days').eq('deal_id',deal.id).maybeSingle(),
+  const [underwriting, analyses, coverage] = isAdmin ? await Promise.all([
+    supabase.from('processing_underwriting').select('average_daily_balance,negative_days,reviewed_at,history_recorded_at,history_source').eq('deal_id',deal.id).maybeSingle(),
     supabase.from('processing_document_analyses').select('id,status,summary,document_ids,version,created_at')
       .eq('deal_id',deal.id).order('created_at',{ ascending:false }).limit(10),
-  ]) : [{ data: null }, { data: [] }];
+    getRoutingEvidence(supabase, [deal.id]),
+  ]) : [{ data: null }, { data: [] }, new Map<string, RoutingEvidence>()];
   const reviewed = underwriting.data;
-  const routingResults = evaluateProcessingFunders(funders, { ...deal, negative_days: reviewed?.negative_days, underwriting_reviewed: Boolean(reviewed) });
+  const routingResults = evaluateProcessingFunders(funders, { ...deal, ...coverage.get(deal.id), negative_days: reviewed?.negative_days, underwriting_reviewed: Boolean(reviewed) });
   const field = (value: string | number | null | undefined) => value == null ? '' : String(value);
   const reviewedField = (value: number | null | undefined) => !reviewed && value === 0 ? '' : field(value);
   const financeValues = {
@@ -196,11 +200,19 @@ export default async function DealDetailPage({
     industry: field(deal.industry), state: field(deal.state),
   };
   const workspaceClosed = Boolean(deal.archived_at) || ['lost','funded'].includes(queueStage);
-  const analysisStatus = ({ needs_review:'Needs review', analyzing:'Analyzing', complete:'Analysis complete', failed:'Analysis failed' } as Record<string,string>)[analyses.data?.[0]?.status ?? ''] ?? 'Analysis pending';
-  const financialPanel = isAdmin && <ProcessingFinancials key={deal.id} dealId={deal.id}
+  const analysisProvider = analysisMode();
+  const fallbackAnalysisStatus = analysisProvider === 'disabled'
+    ? (reviewed?.reviewed_at ? 'Manually reviewed' : 'Manual review')
+    : 'Analysis pending';
+  const analysisStatus = ({ needs_review:'Needs review', analyzing:'Analyzing', complete:'Analysis complete', failed:'Analysis failed' } as Record<string,string>)[analyses.data?.[0]?.status ?? ''] ?? fallbackAnalysisStatus;
+  const financialPanel = isAdmin && <><ProcessingFinancials key={deal.id} dealId={deal.id}
     company={deal.business_name} initial={financeValues}
     runs={(analyses.data ?? []).map(run => ({ ...run, summary: run.summary as FinancialSummary | null }))}
-    mode={analysisMode()} readOnly={workspaceClosed} />;
+    mode={analysisProvider} readOnly={workspaceClosed} />
+    {reviewed && !workspaceClosed && <ProcessingHistory key={reviewed.reviewed_at + (reviewed.history_recorded_at ?? '')}
+      dealId={deal.id} version={reviewed.reviewed_at} recordedAt={reviewed.history_recorded_at}
+      facts={coverage.get(deal.id)?.adverse_history} source={coverage.get(deal.id)?.adverse_history ? reviewed.history_source : ''} />}
+    </>;
   const submissionsPanel = isAdmin && <FunderSubmissionsWorkspace dealId={deal.id} previews={submissionPreviews} routingResults={routingResults}
     documents={selectedPackageFiles(fileRows, fileRows.map(file => file.id)).filter(file => !['application', 'statement'].includes(file.file_type ?? ''))
       .map(file => ({ id: file.id, fileType: file.file_type, filename: originalFilename(file.path) }))}
@@ -210,6 +222,12 @@ export default async function DealDetailPage({
 
   if (isAdmin && openedFromProcessing) {
     const activeTab = ['submissions','tracker'].includes(searchParams.tab ?? '') ? searchParams.tab : 'financials';
+    const confirmedSubmissions = (submissionLogs ?? []).filter(log => log.status === 'sent');
+    const { data: reviewedUpdates, error: updateHistoryError } = activeTab === 'tracker' && confirmedSubmissions.length
+      ? await supabase.from('processing_funder_responses').select('id,final_submission,reviewed_kind,reviewed_details,reviewed_at')
+        .in('final_submission', confirmedSubmissions.map(log => log.id)).not('reviewed_details', 'is', null)
+        .order('reviewed_at', { ascending: false }).limit(20)
+      : { data: null, error: null };
     const tabs = { financials: 'Financial review', submissions: 'Recommendations and packages', tracker: 'Tracker and replies' };
     const counts = { YES: 0, MAYBE: 0, NO: 0 };
     for (const result of routingResults) counts[result.fit]++;
@@ -255,6 +273,14 @@ export default async function DealDetailPage({
       {activeTab === 'tracker' && <Card className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Funder response tracker</h2>{repliesLink}</div>
         <FunderTracker id={deal.id} offers={offers ?? []} submissionLogs={submissionLogs ?? []} stage={dealStages[queueStage]} />
+        {updateHistoryError && <p role="alert" className="text-sm text-red-800">Reviewed updates are unavailable.</p>}
+        {!!reviewedUpdates?.length && <section className="rounded-md border px-3 py-2 text-sm">
+          <h3 className="font-medium">Reviewed correspondence</h3>
+          <ul className="divide-y">{reviewedUpdates.map(update => <li key={update.id} className="py-2">
+            <p className="font-medium">{confirmedSubmissions.find(log => log.id === update.final_submission)?.funder_name} · {update.reviewed_kind?.replaceAll('_', ' ')}</p>
+            <p className="whitespace-pre-wrap break-words text-muted-foreground">{update.reviewed_details}</p>
+          </li>)}</ul>
+        </section>}
       </Card>}
     </div>;
   }
