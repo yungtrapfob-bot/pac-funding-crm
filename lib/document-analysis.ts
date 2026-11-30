@@ -79,7 +79,7 @@ export function summarizeFinancialFacts(facts: Facts) {
   const multipleAccounts = new Set(periods.map(period => period.account)).size > 1;
   if (multipleAccounts) flags.add('Multiple account series require manual aggregation');
   const completeSeries = months.length > 0 && months.every(month => month.reconciled) && !multipleAccounts
-    && ![...flags].some(flag => /overlap|gap|unreadable|missing/i.test(flag));
+    && ![...flags].some(flag => /overlap|gap|unreadable|missing|incomplete|inconsistent|invalid/i.test(flag));
   const weights = months.map(month => (Date.parse(month.end) - Date.parse(month.start)) / utcDay + 1);
   return {
     application: facts.application, months, flags: [...flags],

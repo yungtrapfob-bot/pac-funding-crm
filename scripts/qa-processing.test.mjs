@@ -94,9 +94,9 @@ test('Resend pilot stays preview-only and enforces the single test recipient', a
   const { emailMode, getEmailProvider, EmailRejected } = await import('../lib/email-provider.ts');
   const config = {
     FUNDER_EMAIL_PROVIDER: 'resend-pilot',
-    FUNDER_EMAIL_REPLY_TO: 'processing@example.test',
-    FUNDER_EMAIL_FROM: 'sender@example.test',
-    FUNDER_SUBMISSION_TEST_RECIPIENT: 'recipient@example.test',
+    FUNDER_EMAIL_REPLY_TO: 'processing@paragonaltcap.com',
+    FUNDER_EMAIL_FROM: 'Pilot <sender@paragonaltcap.com>',
+    FUNDER_SUBMISSION_TEST_RECIPIENT: 'mikevoro42@gmail.com',
     RESEND_API_KEY: 'synthetic',
     VERCEL_ENV: 'production',
   };
@@ -110,6 +110,11 @@ test('Resend pilot stays preview-only and enforces the single test recipient', a
   Object.assign(process.env, config);
   assert.equal(emailMode(), 'disabled');
   process.env.VERCEL_ENV = 'preview';
+  for (const key of ['FUNDER_EMAIL_REPLY_TO', 'FUNDER_EMAIL_FROM', 'FUNDER_SUBMISSION_TEST_RECIPIENT']) {
+    process.env[key] = 'other@example.test';
+    assert.equal(emailMode(), 'disabled');
+    process.env[key] = config[key];
+  }
   const provider = getEmailProvider();
   const send = t.mock.method(globalThis, 'fetch', async () => Response.json({ id: 'fixture-email' }));
   const payload = { to: config.FUNDER_SUBMISSION_TEST_RECIPIENT, subject: 'Synthetic', body: 'Test', attachments: [
@@ -126,4 +131,84 @@ test('Resend pilot stays preview-only and enforces the single test recipient', a
   assert.equal(body.reply_to, config.FUNDER_EMAIL_REPLY_TO);
   assert.deepEqual(body.to, [payload.to]);
   assert.equal(Buffer.from(body.attachments[0].content, 'base64').toString(), 'synthetic PDF');
+});
+
+test('conditional industries and combined NSF and negative-day guidelines require review', () => {
+  const conditional = { ...funder, industry_maybe: 'Trucking $25,000 monthly revenue with fleet insurance; Construction $20k monthly revenue' };
+  assert.equal(evaluateProcessingFunders([conditional], { ...deal, industry: 'Trucking' })[0].fit, 'MAYBE');
+  assert.equal(evaluateProcessingFunders([conditional], { ...deal, industry: 'Construction', monthly_revenue: 15000 })[0].fit, 'NO');
+  const combined = { ...funder, matrix_row: { ...funder.matrix_row, 'Max NSFs/Neg Days': '3 NSFs, 5 negative days' } };
+  assert.equal(evaluateProcessingFunders([combined], deal)[0].fit, 'MAYBE');
+});
+
+test('an incomplete statement series cannot suggest underwriting averages', async () => {
+  const { documentFacts, summarizeFinancialFacts } = await import('../lib/document-analysis.ts');
+  const report = summarizeFinancialFacts(documentFacts.parse({
+    application: null,
+    flags: ['incomplete'],
+    statements: [{
+      file: 1, start: '2026-07-01', end: '2026-07-31', account_tag: 'sample', opening: 50000, closing: 100000,
+      complete: true,
+      rows: [{ date: '2026-07-03', amount: 50000, page: 1, category: 'operating', descriptor: null }],
+    }],
+  }));
+  assert.equal(report.months[0].depositCount, 1);
+  assert.equal(report.months[0].averageBalance, Math.round((2 * 50000 + 29 * 100000) / 31));
+  assert.equal(report.averages, null);
+});
+
+test('routing separates position caps, state names, coverage, and reverse products', () => {
+  const fit = (rules, changes) => evaluateProcessingFunders([{ ...funder, ...rules }], { ...deal, ...changes })[0].fit;
+  assert.equal(fit({}, { positions: 2 }), 'NO');
+  assert.equal(fit({}, { underwriting_reviewed: false, positions: 0 }), 'MAYBE');
+  assert.equal(fit({ industry_yes: 'Restaurants' }, { industry: 'Restaurant' }), 'YES');
+  assert.equal(fit({ states: 'All except Alaska, Hawaii, Puerto Rico' }, { state: 'AK' }), 'NO');
+  assert.equal(fit({ matrix_row: { ...funder.matrix_row, 'Statement Months Required': '4 months' } }, {}), 'MAYBE');
+  const caps = { ...funder.matrix_row, 'Max Funding': '1st: $25,000 / 2nd: $50,000' };
+  assert.equal(fit({ matrix_row: caps }, { requested_amount: 30000 }), 'NO');
+  assert.equal(fit({ matrix_row: caps }, { requested_amount: 30000, positions: 1 }), 'YES');
+  const reverse = { positions: 'Reverse up to 6 existing advances; standard MCA 1st-4th' };
+  assert.equal(fit(reverse, { positions: 3 }), 'MAYBE');
+  assert.equal(fit(reverse, { positions: 3, state: 'TX' }), 'NO');
+});
+
+test('synthetic bank statement periods independently reconcile cash flow and flag gaps', async () => {
+  const { documentFacts, summarizeFinancialFacts } = await import('../lib/document-analysis.ts');
+  const entry = (date, amount, category, descriptor = null) => ({ date, amount, category, descriptor, page: 2 });
+  const summary = summarizeFinancialFacts(documentFacts.parse({
+    application: null, flags: [],
+    statements: [{
+      file: 1, start: '2026-07-01', end: '2026-07-04', account_tag: 'sample', opening: 30000,
+      closing: 50000, complete: true, rows: [
+        entry('2026-07-01', -35000, 'mca_suspected', 'Synthetic ACH'),
+        entry('2026-07-02', -1000, 'nsf'),
+        entry('2026-07-02', -4000, 'returned'),
+        entry('2026-07-03', 50000, 'operating'),
+        entry('2026-07-04', 10000, 'loan_proceeds'),
+      ],
+    }, {
+      file: 2, start: '2026-09-01', end: '2026-09-30', account_tag: 'sample', opening: 50000,
+      closing: 120000, complete: true, rows: [entry('2026-09-01', 70000, 'operating')],
+    }],
+  }));
+  const [first, next] = summary.months;
+  assert.deepEqual([first.deposits, first.qualifyingRevenue, first.depositCount], [60000, 50000, 2]);
+  assert.equal(first.averageBalance, 18750); // Closing balances in cents: -5000, -10000, 40000, 50000.
+  assert.deepEqual([first.negativeDays, first.nsfs, first.returns], [2, 1, 1]);
+  assert.equal(first.potentialMca[0].amount, -35000);
+  assert.equal(first.adjustments[0].category, 'loan_proceeds');
+  assert.equal(next.qualifyingRevenue, 70000);
+  assert.ok(summary.flags.includes('Gap between statement periods'));
+  assert.equal(summary.averages, null);
+});
+
+test('inbox extraction proposes update details and withholds conflicting terms', async () => {
+  const { extractFunderReply } = await import('../lib/funder-replies.ts');
+  const update = extractFunderReply({ text: 'Status: documents requested\nAdditional documents: July statement\nOrigination fee: $250.00' });
+  assert.equal(update.kind, 'documents_requested');
+  assert.equal(update.requestedDocuments, 'July statement');
+  assert.equal(update.originationFee, 250);
+  const conflict = extractFunderReply({ text: 'Decision: approved\nApproved amount: $22,000\nApproved amount: $20,000' });
+  assert.equal(conflict.amount, null);
+  assert.equal(conflict.mismatch, true);
 });

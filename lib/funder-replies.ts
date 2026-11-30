@@ -29,11 +29,17 @@ export function matchFunderReply(message: FunderMessage, sent: SentSubmission[],
 
 export function extractFunderReply(message: FunderMessage) {
   const values = new Map<string, string>();
+  const conflictingFields = new Set<string>();
   for (const line of message.text.split(/\r?\n/)) {
     const field = line.match(/^([a-z][a-z _-]{0,28}):\s*(.{1,350})$/i);
-    if (field && !values.has(field[1]!.toLowerCase())) values.set(field[1]!.toLowerCase(), field[2]!.trim());
+    if (!field) continue;
+    const key = field[1]!.toLowerCase().trim().replace(/[_-]+/g, ' ');
+    const value = field[2]!.trim();
+    if (values.has(key) && values.get(key) !== value) conflictingFields.add(key);
+    else values.set(key, value);
   }
-  const declared = values.get('decision')?.toLowerCase().replaceAll(' ', '_');
+  for (const key of conflictingFields) values.delete(key);
+  const declared = (values.get('decision') ?? values.get('status'))?.toLowerCase().replace(/[ -]+/g, '_');
   const conditional = /subject to|conditional approval|pre[- ]?qualif|not an approval|marketing only/i.test(message.text);
   const kind: ResponseKind = !conditional && stages.some(stage => stage === declared) ? declared as ResponseKind : 'other';
   const amount = (field: string) => {
@@ -45,9 +51,12 @@ export function extractFunderReply(message: FunderMessage) {
   const principal = amount('approved amount');
   const factor = amount('factor rate');
   const payback = amount('total payback');
-  const mismatch = principal !== null && factor !== null && payback !== null && Math.abs(principal * factor - payback) > 1;
+  const inconsistentPayback = principal !== null && factor !== null && payback !== null && Math.abs(principal * factor - payback) > 1;
   return {
-    kind, amount: principal, factor, payback, mismatch, conditional,
+    kind, amount: principal, factor, payback, mismatch: inconsistentPayback || conflictingFields.size > 0, conditional,
+    originationFee: amount('origination fee'),
+    requestedDocuments: values.get('documents requested') ?? values.get('additional documents') ?? null,
+    update: values.get('underwriting update') ?? values.get('update') ?? null,
     payment: amount('payment amount'), frequency: values.get('payment frequency') ?? null,
     term: values.get('term') ?? null, stipulations: values.get('stipulations') ?? null,
     declineReason: values.get('decline reason') ?? null,

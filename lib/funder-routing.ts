@@ -77,7 +77,7 @@ const isBlankRule = (value: string | null | undefined) => {
 
 const extractNumbers = (value: string | null | undefined): number[] => {
   if (!value) return [];
-  const matches = Array.from(value.replace(/,/g, '').matchAll(/\$?\s*(\d+(?:\.\d+)?)\s*([kKmM])?/g));
+  const matches = Array.from(value.replace(/,/g, '').matchAll(/\$?\s*(\d+(?:\.\d+)?)\s*([kKmM]\b)?/g));
   return matches.map((match) => {
     const base = Number(match[1]);
     const suffix = (match[2] || '').toLowerCase();
@@ -94,7 +94,7 @@ const maxNumber = (v: string | null | undefined): number | null => {
 };
 
 const splitTerms = (v: string | null | undefined) => clean(v)
-  .split(/[;,]/)
+  .split(/;|,(?!\d{3}\b)/)
   .map((s) => s.replace(/^preferred:\s*/i, '').replace(/^do not fund:\s*/i, '').trim())
   .filter(Boolean);
 
@@ -207,10 +207,11 @@ function extractPositionNumbers(text: string | null | undefined) {
   for (const match of normalized.matchAll(/(\d+)(?:st|nd|rd|th)?\s*-\s*(\d+)(?:st|nd|rd|th)?/g)) {
     const start = Number(match[1]);
     const end = Number(match[2]);
+    if (start < 1 || end < 1 || start > 101 || end > 101) continue;
     for (let position = Math.min(start, end); position <= Math.max(start, end); position += 1) positions.add(position);
   }
   for (const match of normalized.matchAll(/(\d+)(?:st|nd|rd|th)?/g)) positions.add(Number(match[1]));
-  return Array.from(positions).filter((position) => Number.isFinite(position));
+  return Array.from(positions).filter(position => position >= 1 && position <= 101);
 }
 
 function positionDecision(dealPosition: number | null, positions: string | null): Reason {
@@ -253,8 +254,10 @@ function stateDecision(dealState: string | null, states: string | null): Reason 
 
   const s = clean(states);
   const tokens = stateTokens(states || '');
-  const hasState = tokens.includes(st);
-  if (/special rule|home-based|case.by.case|product|only if/.test(s)) {
+  const namedExclusions: Record<string, string> = { AK: 'alaska', HI: 'hawaii', PR: 'puerto rico' };
+  const name = namedExclusions[st];
+  const hasState = tokens.includes(st) || Boolean(name && s.includes(name));
+  if (/special rule|home-based|case.by.case|product|only if|paused|see notes|subject to|also restricted|\(.*(?:min|only)/.test(s)) {
     return { status: 'warn', message: 'Conditional state guideline needs review.' };
   }
   if (s.includes('all 50') || s.includes('all states') || s.includes('all 50 states')) {
@@ -301,9 +304,11 @@ function ficoRule(f: FunderMasterRecord, industry: string | null, position: numb
   const raw = f.matrix_row['Min FICO'];
   const text = clean(raw);
   if (text.includes('no minimum') || text.includes('no fico') || text.includes('no credit score')) return null;
-  if (industry && textMentionsIndustry('construction', industry) && position === 2 && text.includes('construction 2nd')) return 650;
-  if (industry && textMentionsIndustry('construction', industry) && position === 1 && text.includes('construction 1st')) return 600;
-  if (industry && textMentionsIndustry('trucking', industry) && text.includes('trucking')) return 620;
+  const construction = position !== null && industry && textMentionsIndustry('construction', industry)
+    ? text.match(new RegExp(`(\\d{3})\\+?\\s+construction\\s+${positionLabel(position)}\\b`))
+    : null;
+  const trucking = industry && textMentionsIndustry('trucking', industry) ? text.match(/(\d{3})\+?\s+trucking\b/) : null;
+  if (construction || trucking) return Number((construction ?? trucking)?.[1]);
   return f.min_fico && f.min_fico > 0 ? f.min_fico : minNumber(raw);
 }
 
@@ -318,10 +323,10 @@ function timeInBusinessRule(f: FunderMasterRecord, industry: string | null) {
 
 function maxFundingRule(f: FunderMasterRecord, position: number | null) {
   const raw = f.matrix_row['Max Funding'];
-  const text = clean(raw);
+  const text = clean(raw).replace(/,/g, '');
   if (position != null) {
     const escapedPosition = positionLabel(position).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const match = text.match(new RegExp(`${escapedPosition}[^$\\d]*(?:\\$?\\s*)?(\\d+(?:\\.\\d+)?)([km])?`));
+    const match = text.match(new RegExp(`\\b${escapedPosition}\\s*[:=]\\s*\\$?\\s*(\\d+(?:\\.\\d+)?)([km]\\b)?`));
     if (match) {
       const suffix = match[2] || '';
       const amount = Number(match[1]) * (suffix === 'k' ? 1000 : suffix === 'm' ? 1000000 : 1);
@@ -345,7 +350,6 @@ function industryDecision(f: FunderMasterRecord, deal: DealRoutingInput): Reason
 
     const fail = checks.find((check) => check.status === 'fail' || check.status === 'unknown');
     if (fail) return { status: fail.status, message: `Industry conditional: ${fail.message}.` };
-    if (checks.length > 0) return { status: 'pass', message: `Industry conditional met (${conditionalClause}).` };
     return { status: 'warn', message: `Industry conditional/manual review: ${conditionalClause}.` };
   }
 
@@ -380,10 +384,15 @@ export function evaluateFunders(funders: FunderMasterRecord[], deal: DealRouting
     const reasons: Reason[] = [];
     const revenueMinimum = getIndustryMinimum(f, deal.industry);
     const tibMinimum = timeInBusinessRule(f, deal.industry);
-    const minFico = ficoRule(f, deal.industry, deal.positions);
+    const ficoGuideline = f.matrix_row['Min FICO'];
+    const ambiguousFico = /\d+(?:st|nd|rd|th)\s*[:/]|\b(?:prime|advance|case.by.case|mid)\b/i.test(ficoGuideline ?? '');
+    const minFico = ambiguousFico ? null : ficoRule(f, deal.industry, deal.positions);
     const nsfRule = f.matrix_row['Max NSFs/Neg Days'];
     const negativeOnly = /neg(?:ative)?[ .-]*days?/i.test(nsfRule ?? '') && !/nsf/i.test(nsfRule ?? '');
-    const maxNsf = !negativeOnly && /neg(?:ative)?[ .-]*days?/i.test(nsfRule ?? '') ? null : maxNsfRule(nsfRule);
+    const complexNsfRule = (!negativeOnly && /neg(?:ative)?[ .-]*days?|neg\s*\/\s*nsf/i.test(nsfRule ?? ''))
+      || /1st|2nd|tier|low balance|splits|prime|\(.*\)/i.test(nsfRule ?? '');
+    const maxNsf = complexNsfRule ? null : maxNsfRule(nsfRule);
+    if (complexNsfRule) reasons.push({ status: 'warn', message: 'Review the conditional NSF and negative-day limits.' });
     const minDeposits = minDepositRule(f.matrix_row['Min Deposits/Month'], deal.industry);
     const maxFunding = maxFundingRule(f, deal.positions);
 
@@ -456,6 +465,10 @@ export function evaluateFunders(funders: FunderMasterRecord[], deal: DealRouting
       reasons.push(numericDecision('Funding request', deal.requestedAmount, minNumber(rawMinimum),
         value => `Request clears $${value.toLocaleString()} min.`, value => `Request below $${value.toLocaleString()} min.`,
         'Minimum funding is not documented.', (actual, minimum) => actual >= minimum));
+    }
+    const stateStatementRule = /^(CA|NY)$/i.test(deal.state ?? '') ? f.matrix_row['Statement Months (NY/CA)'] : null;
+    if (stateStatementRule || 'Statement Months Required' in f.matrix_row) {
+      reasons.push({ status: 'warn', message: 'Verify statement coverage against the funder guideline.' });
     }
     if (!isBlankRule(f.matrix_row.Defaults)) {
       reasons.push({ status: 'warn', message: 'Verify the documented default and bankruptcy conditions.' });

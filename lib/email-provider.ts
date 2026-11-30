@@ -8,11 +8,21 @@ export interface EmailProvider {
 
 export class EmailRejected extends Error {}
 
+const pilotRecipient = 'mikevoro42@gmail.com';
+const processingReplyTo = 'processing@paragonaltcap.com';
+
+function hasRestrictedPilotSettings() {
+  const from = process.env.FUNDER_EMAIL_FROM?.trim() ?? '';
+  const address = from.match(/^[^<>\r\n]+ <([^<>]+)>$/)?.[1] ?? from;
+  return /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@paragonaltcap\.com$/i.test(address)
+    && process.env.FUNDER_EMAIL_REPLY_TO?.trim().toLowerCase() === processingReplyTo
+    && process.env.FUNDER_SUBMISSION_TEST_RECIPIENT?.trim().toLowerCase() === pilotRecipient;
+}
+
 export function emailMode() {
   if (process.env.FUNDER_EMAIL_PROVIDER === 'test' && process.env.FUNDER_SUBMISSION_TEST_RECIPIENT) return 'test';
   if (process.env.FUNDER_EMAIL_PROVIDER === 'resend-pilot' && process.env.VERCEL_ENV === 'preview'
-    && process.env.RESEND_API_KEY && process.env.FUNDER_EMAIL_FROM && process.env.FUNDER_EMAIL_REPLY_TO
-    && process.env.FUNDER_SUBMISSION_TEST_RECIPIENT) return 'resend-pilot';
+    && process.env.RESEND_API_KEY && hasRestrictedPilotSettings()) return 'resend-pilot';
   if (process.env.FUNDER_EMAIL_PROVIDER === 'resend' && process.env.FUNDER_EMAIL_LIVE_ENABLED === 'true'
     && process.env.RESEND_API_KEY && process.env.FUNDER_EMAIL_FROM) return 'resend';
   return 'disabled';
@@ -35,7 +45,7 @@ class ResendEmailProvider implements EmailProvider {
   }
 
   async sendEmail(pkg: EmailPackage): Promise<EmailSendResult> {
-    if (this.pilot && (pkg.to.toLowerCase() !== process.env.FUNDER_SUBMISSION_TEST_RECIPIENT?.trim().toLowerCase() || pkg.cc || pkg.bcc)) {
+    if (this.pilot && (pkg.to.toLowerCase() !== pilotRecipient || pkg.cc || pkg.bcc)) {
       throw new EmailRejected('Pilot delivery requires the configured test recipient and no CC or BCC.');
     }
     const response = await fetch('https://api.resend.com/emails', {
@@ -47,7 +57,7 @@ class ResendEmailProvider implements EmailProvider {
       },
       signal: AbortSignal.timeout(20_000),
       body: JSON.stringify({
-        from: process.env.FUNDER_EMAIL_FROM, reply_to: process.env.FUNDER_EMAIL_REPLY_TO || undefined, to: [pkg.to], cc: pkg.cc?.split(',').map(address => address.trim()),
+        from: process.env.FUNDER_EMAIL_FROM, reply_to: this.pilot ? processingReplyTo : process.env.FUNDER_EMAIL_REPLY_TO || undefined, to: [pkg.to], cc: pkg.cc?.split(',').map(address => address.trim()),
         bcc: pkg.bcc?.split(',').map(address => address.trim()), subject: pkg.subject, text: pkg.body,
         attachments: pkg.attachments.map(item => ({ filename: item.filename, content: Buffer.from(item.bytes).toString('base64') })),
       }),
