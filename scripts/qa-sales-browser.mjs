@@ -299,12 +299,18 @@ try {
       await admin.getByRole('status').filter({ hasText: /^2 new replies\./ }).waitFor();
       await importButton.click();
       await admin.getByRole('status').filter({ hasText: /^0 new replies\./ }).waitFor();
-      const mockRows = must(await service.from('processing_funder_responses').select('id,proposal,status').in('proposed_submission',logs.map(row => row.id)));
+      const mockRows = must(await service.from('processing_funder_responses').select('id,subject,proposal,status').in('proposed_submission',logs.map(row => row.id)));
       assert.equal(mockRows.length,2);
       assert.ok(mockRows.every(row => row.status === 'review'));
       assert.equal(must(await service.from('offers').select('id').eq('deal_id',deal)).length,0);
       for (const decision of ['approval','decline']) {
-        const reply = admin.locator('details').filter({ hasText: decision === 'approval' ? 'Suggested response · approved' : 'Suggested response · declined' });
+        const kind = decision === 'approval' ? 'approved' : 'declined';
+        const imported = mockRows.find(row => row.proposal.kind === kind);
+        assert.ok(imported, `Missing imported ${kind} response`);
+        const reply = admin.locator('details').filter({
+          has: admin.getByText(`${imported.subject} · review`, { exact: true }),
+        });
+        await reply.getByText(`Suggested response · ${kind}`, { exact: true }).waitFor({ state: 'attached' });
         await reply.locator('summary').click();
         await reply.getByLabel('Review decision').selectOption(decision);
         if (decision === 'approval') {

@@ -60,7 +60,7 @@ export function ProcessingFinancials({ dealId, initial, company, runs, mode, rea
     <header className="flex flex-wrap justify-between gap-2">
       <div>
         <h2 className="font-semibold">Financial review</h2>
-        <p className="text-xs text-muted-foreground">{run ? statusNames[run.status] : 'Analysis pending'} · Provider {mode}</p>
+        <p className="text-xs text-muted-foreground">{mode === 'disabled' ? 'Automatic analysis is off. Review the statements and enter verified values below.' : <>{run ? statusNames[run.status] : 'Analysis pending'} · Provider {mode}</>}</p>
       </div>
       <Button disabled={pending || mode === 'disabled' || readOnly} onClick={() =>
         work(() => analyzeProcessingDocuments(dealId, Boolean(run)), 'Analysis request finished. Review the findings below.')}>

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireRole } from '@/lib/auth';
 import { readPages } from '@/lib/supabase/read-pages';
 import { createClient } from '@/lib/supabase/server';
-import { extractFunderReply } from '@/lib/funder-replies';
+import { proposalForReview } from '@/lib/funder-replies';
 import { mailboxMode } from '@/lib/processing-mailbox';
 import { ProcessingReplyReview, type ReviewReply } from '@/components/admin/processing-reply-review';
 
@@ -37,9 +37,9 @@ export default async function ProcessingResponses({ searchParams }: {
     const relation = Array.isArray(entry.deals) ? entry.deals[0] : entry.deals;
     return { id: entry.id, dealId: entry.deal_id, name: `${relation?.business_name ?? 'Deal'} · ${entry.funder_name}` };
   });
-  const visible = (replies.data as unknown as ReviewReply[]).slice(0,pageSize).map(reply => reply.status === 'review'
-    ? { ...reply, proposal: extractFunderReply({ text: reply.excerpt, subject: reply.subject }) }
-    : reply);
+  const visible = (replies.data as unknown as ReviewReply[]).slice(0,pageSize).map(reply => ({
+    ...reply, proposal: proposalForReview(reply),
+  }));
   return <div className="space-y-3">
     <Link className="text-sm text-primary hover:underline" href={dealId ? `/deals/${dealId}?context=processing&tab=tracker` : '/admin/processing'}>Back to processing</Link>
     <h1 className="text-2xl font-semibold">Funder response review</h1>

@@ -1,5 +1,14 @@
 # Processing Desk activation
 
+## Manual underwriting at launch
+
+Leave `PROCESSING_ANALYSIS_PROVIDER=disabled` and `PROCESSING_ANALYSIS_EXTERNAL_APPROVED=false`. The manual workflow requires no API key, model or billing setup.
+
+1. Attach the application and statements to a synthetic deal in the disposable acceptance environment. Confirm the number of distinct statement months reviewed. Use the existing documented exception workflow for short coverage.
+2. As the processor with admin access, open the deal’s Financial review. Enter the verified revenue, deposit count, NSF and negative days, requested amount, state, positions, time in business and other known inputs. For monthly caps and minimums, use the highest NSF/negative-day count and the lowest deposit count across reviewed months. Leave unknown inputs blank. Choose **Save reviewed underwriting**.
+3. Where a program requires a background finding, record the verified result and its source. Check GO, MAYBE and NO outcomes against the program’s actual guidelines in the processing queue and on the deal. Refresh the page to confirm persistence. An eligible program still requires a verified destination before delivery.
+4. For launch smoke testing, verify that the assigned rep can view the permitted deal updates, that only authorized users can edit underwriting, and that the manual review creates no document-analysis job. AI can be evaluated independently after launch.
+
 ## Database release
 
 Use a restored disposable database for rehearsal. Compare the total, active and inactive program counts before and after migration, including inactive program identities. The activation SQL preserves the imported catalog.

@@ -45,6 +45,25 @@ function expirationDate(raw: string): string | null {
   return Number.isFinite(epoch) && new Date(epoch).toISOString().startsWith(value + 'T') ? value : null;
 }
 
+function offerDeadline(context: string) {
+  const dates = new Set<string>();
+  let requiresReview = false;
+  // Scan the unquoted text before excluding labeled lines from prose. Capture every
+  // deadline so that a second label cannot silently override an earlier cutoff.
+  const cue = /\b(?:expires(?: on)?|(?:offer[ _-]+)?(?:expiration|expiry)(?:[ _-]+date)?|deadline|(?:valid|good)[ _-]+(?:until|through|thru|for))\b[ \t]*:?[ \t]*/gi;
+  for (const match of context.matchAll(cue)) {
+    const tail = context.slice(match.index! + match[0].length);
+    if (/^good for/i.test(match[0]) && /^(?:\$|USD )/i.test(tail)) continue;
+    // A bare calendar date includes that Pacific business day. An hour, relative
+    // duration, or missing anchor cannot be resolved from an imported excerpt.
+    const literal = /^(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})[ \t]*(?=\r?\n|$|[.!?](?:\s|$))/.exec(tail);
+    const date = literal ? expirationDate(literal[1]) : null;
+    if (date) dates.add(date);
+    else requiresReview = true;
+  }
+  return { date: dates.size === 1 ? [...dates][0] : null, requiresReview: requiresReview || dates.size > 1 };
+}
+
 function offerWarning(text: string, subject: string, expiration: string | null, today: string) {
   const context = subject + '\n' + text;
   if (adverseLanguage.test(context)) return 'The message refers to expired, withdrawn, or unavailable terms.';
@@ -89,19 +108,11 @@ export function extractFunderReply(message: ReplyText, now = new Date()) {
     (assertedApproval && (decline || declaredStage === 'declined')) || Boolean(declared && !declaredStage);
   const provisional = declaredStage ?? inferred;
   const subject = message.subject ?? '';
-  const dates = [values.get('offer expiration'), values.get('expiration date')];
-  for (const match of prose.matchAll(/\b(?:expires(?: on)?|valid (?:until|through))\s+([^.!?\n]{1,60})/gi)) {
-    // Ambiguous relative or informal deadlines need confirmation. An ISO or US date
-    // may have a trailing clause; use only an unambiguous date with no time cutoff.
-    const date = /^(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})(?:\s*[,;]|$)/.exec(match[1].trim());
-    dates.push(date?.[1] ?? match[1].trim());
-  }
-  const expirations = new Set(dates.filter((date): date is string => Boolean(date)).map(expirationDate));
-  const expiration = expirations.size === 1 ? [...expirations][0] : null;
+  const { date: expiration, requiresReview: ambiguousDeadline } = offerDeadline(subject + '\n' + text);
   let reviewReason: string | null = null;
   if (decisionConflict) reviewReason = 'The decision is unclear or contradictory.';
   else if (message.text.length >= 4000) reviewReason = 'Only a limited excerpt of the message is available.';
-  else if (assertedApproval && ((expirations.size > 0 && !expiration) || conflictingFields.has('offer expiration') || conflictingFields.has('expiration date'))) {
+  else if (assertedApproval && ambiguousDeadline) {
     reviewReason = 'Confirm the stated expiration date.';
   } else if (assertedApproval || provisional === 'other') {
     reviewReason = offerWarning(text, subject, expiration, pacificDate(now));
@@ -155,4 +166,11 @@ export function extractFunderReply(message: ReplyText, now = new Date()) {
     stipulations: reviewReason || mismatch ? null : values.get('stipulations') ?? null,
     declineReason: kind === 'declined' ? values.get('decline reason') ?? null : null,
   };
+}
+
+type StoredReply = { status: string; subject: string; excerpt: string; proposal: ReturnType<typeof extractFunderReply> };
+
+export function proposalForReview(reply: StoredReply, now = new Date()) {
+  if (reply.status !== 'review') return reply.proposal;
+  return extractFunderReply({ subject: reply.subject, text: reply.excerpt }, now);
 }

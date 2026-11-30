@@ -200,11 +200,15 @@ export default async function DealDetailPage({
     industry: field(deal.industry), state: field(deal.state),
   };
   const workspaceClosed = Boolean(deal.archived_at) || ['lost','funded'].includes(queueStage);
-  const analysisStatus = ({ needs_review:'Needs review', analyzing:'Analyzing', complete:'Analysis complete', failed:'Analysis failed' } as Record<string,string>)[analyses.data?.[0]?.status ?? ''] ?? 'Analysis pending';
+  const analysisProvider = analysisMode();
+  const fallbackAnalysisStatus = analysisProvider === 'disabled'
+    ? (reviewed?.reviewed_at ? 'Manually reviewed' : 'Manual review')
+    : 'Analysis pending';
+  const analysisStatus = ({ needs_review:'Needs review', analyzing:'Analyzing', complete:'Analysis complete', failed:'Analysis failed' } as Record<string,string>)[analyses.data?.[0]?.status ?? ''] ?? fallbackAnalysisStatus;
   const financialPanel = isAdmin && <><ProcessingFinancials key={deal.id} dealId={deal.id}
     company={deal.business_name} initial={financeValues}
     runs={(analyses.data ?? []).map(run => ({ ...run, summary: run.summary as FinancialSummary | null }))}
-    mode={analysisMode()} readOnly={workspaceClosed} />
+    mode={analysisProvider} readOnly={workspaceClosed} />
     {reviewed && !workspaceClosed && <ProcessingHistory key={reviewed.reviewed_at + (reviewed.history_recorded_at ?? '')}
       dealId={deal.id} version={reviewed.reviewed_at} recordedAt={reviewed.history_recorded_at}
       facts={coverage.get(deal.id)?.adverse_history} source={coverage.get(deal.id)?.adverse_history ? reviewed.history_source : ''} />}

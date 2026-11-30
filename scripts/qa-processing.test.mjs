@@ -306,3 +306,39 @@ test('expired, rescinded, hypothetical and contradictory replies cannot prefill 
   const forwarded = extractFunderReply({text:'Please send a voided check.\nFrom: Synthetic Sender\nWe can approve $25k.'},now);
   assert.equal(forwarded.kind,'documents_requested'); assert.equal(forwarded.amount,null);
 });
+
+test('imported and reopened replies honor labeled expiry and withhold relative offer windows', async () => {
+  const {extractFunderReply, proposalForReview} = await import('../lib/funder-replies.ts');
+  const now = new Date('2026-11-30T20:05:00Z');
+  const stale = extractFunderReply({text:'We approved $25,000.'},now);
+  for (const text of [
+    'Decision: Approved\nApproved amount: $25,000\nExpires: 11/20/2026',
+    'We approved $25,000.\nValid through: 11/20/2026',
+    'We approved $25,000. This offer is good for 48 hours.',
+    'We approved $25k. Valid for two business days.',
+    'Decision: approved\nApproved amount: $25k\nExpires: 12/15/2026\nValid through: 12/01/2026',
+    'We approved $25k.\nValid through: 2026-11-30, 9 AM Pacific.',
+    'We approved $25k.\nExpires:',
+  ]) {
+    const message = {subject:'Synthetic funder response',text:text+'\nPayment amount: $1000\nTerm: 30 weeks'};
+    const row = {status:'review',subject:message.subject,excerpt:message.text,proposal:stale};
+    for (const proposal of [extractFunderReply(message,now),proposalForReview(row,now)]) {
+      assert.equal(proposal.kind,'other',text);
+      assert.ok(proposal.reviewReason,text);
+      for (const field of ['amount','factor','payback','payment','frequency','term','originationFee','expiration']) {
+        assert.equal(proposal[field],null,field+' '+text);
+      }
+    }
+  }
+  const text='We approved $25k.\nExpires: 12/01/2026\nValid through: 2026-12-01';
+  const proposal=extractFunderReply({text},now);
+  const row={status:'review',subject:'Synthetic offer',excerpt:text,proposal};
+  assert.deepEqual([proposal.kind,proposal.amount,proposal.expiration],['approved',25000,'2026-12-01']);
+  assert.equal(proposalForReview(row,new Date('2026-12-02T07:59:59Z')).kind,'approved');
+  assert.equal(proposalForReview(row,new Date('2026-12-02T08:00:00Z')).kind,'other');
+  for (const status of ['applied','dismissed']) {
+    assert.equal(proposalForReview({...row,status},new Date('2026-12-02T08:00:00Z')),proposal);
+  }
+  assert.equal(extractFunderReply({text:'We approved $25k for 30 weeks.'},now).kind,'approved');
+  assert.equal(extractFunderReply({text:'We approved $25k.\n> Expires: 11/20/2026'},now).kind,'approved');
+});
