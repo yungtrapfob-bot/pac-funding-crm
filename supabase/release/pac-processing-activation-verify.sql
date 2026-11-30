@@ -1,4 +1,4 @@
--- Read-only. Run after both activation migrations.
+-- Read-only. Run after the activation migrations.
 select 'Guideline history is readable only under RLS and client writes are revoked' as check_name,
   case when exists (
     select 1 from pg_class where oid=to_regclass('public.funder_guideline_history') and relrowsecurity
@@ -27,7 +27,18 @@ select 'Reviewed fields and guideline overrides exist',
   )=3 and exists (
     select 1 from information_schema.columns where table_schema='public'
       and table_name='funder_master' and column_name='guideline_overrides'
-  ) then 'PASS' else 'FAIL' end;
+  ) then 'PASS' else 'FAIL' end
+union all
+select 'Document review stores verified months and only the importer can commit mailbox pages',
+  case when exists (select from information_schema.columns where table_schema='public'
+    and table_name='crm_sales_events' and column_name='verified_statement_months')
+    and exists (select from pg_class where oid=to_regclass('public.processing_mailbox_sync') and relrowsecurity)
+    and not has_table_privilege('authenticated','public.processing_mailbox_sync','SELECT, INSERT, UPDATE, DELETE')
+    and not has_table_privilege('anon','public.processing_mailbox_sync','SELECT, INSERT, UPDATE, DELETE')
+    and has_function_privilege('service_role','public.crm_commit_gmail_page(text,bigint,jsonb,jsonb)','EXECUTE')
+    and not has_function_privilege('authenticated','public.crm_commit_gmail_page(text,bigint,jsonb,jsonb)','EXECUTE')
+    and not has_function_privilege('anon','public.crm_commit_gmail_page(text,bigint,jsonb,jsonb)','EXECUTE')
+    then 'PASS' else 'FAIL' end;
 
 select count(*) as total, count(*) filter (where is_active) as active,
   count(*) filter (where not is_active) as inactive,

@@ -1,3 +1,5 @@
+import { statementCoverageDecision } from './statement-coverage.ts';
+
 export type SubmissionMethod = 'api' | 'email' | 'portal' | 'manual_portal' | 'tbd';
 export type StoredSubmissionMethod = SubmissionMethod | 'unknown_tbd' | string | null | undefined;
 
@@ -38,6 +40,7 @@ export type DealRoutingInput = {
   positions: number | null;
   nsfCount: number | null;
   negativeDays?: number | null;
+  verifiedStatementMonths?: number | null;
   depositsPerMonth: number | null;
   state: string | null;
   industry: string | null;
@@ -466,10 +469,8 @@ export function evaluateFunders(funders: FunderMasterRecord[], deal: DealRouting
         value => `Request clears $${value.toLocaleString()} min.`, value => `Request below $${value.toLocaleString()} min.`,
         'Minimum funding is not documented.', (actual, minimum) => actual >= minimum));
     }
-    const stateStatementRule = /^(CA|NY)$/i.test(deal.state ?? '') ? f.matrix_row['Statement Months (NY/CA)'] : null;
-    if (stateStatementRule || 'Statement Months Required' in f.matrix_row) {
-      reasons.push({ status: 'warn', message: 'Verify statement coverage against the funder guideline.' });
-    }
+    const coverage = statementCoverageDecision(f.matrix_row, deal.verifiedStatementMonths, deal.state, deal.positions);
+    if (coverage) reasons.push(coverage);
     if (!isBlankRule(f.matrix_row.Defaults)) {
       reasons.push({ status: 'warn', message: 'Verify the documented default and bankruptcy conditions.' });
     }

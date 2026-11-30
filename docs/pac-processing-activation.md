@@ -2,7 +2,7 @@
 
 ## Release checkpoint
 
-Production is on `c2f0b5a`. The production schema audit found the existing processing tables, no failed permission or idempotency assertions, 55 funder records (47 active and eight inactive), and 11 submission configurations matched to active funders. Each configuration contains an email address and awaits verification. There were no duplicate normalized funder keys or orphaned configurations. The historical stock migration ledger cannot establish migration history for manually applied SQL. That checkpoint required no migration. The guideline editor and reviewed response changes below add two migrations.
+Production is on `c2f0b5a`. The production schema audit found the existing processing tables, no failed permission or idempotency assertions, 55 funder records (47 active and eight inactive), and 11 submission configurations matched to active funders. Each configuration contains an email address and awaits verification. There were no duplicate normalized funder keys or orphaned configurations. The historical stock migration ledger cannot establish migration history for manually applied SQL. That checkpoint required no migration. The guideline editor and reviewed response changes below and mailbox synchronization add three migrations.
 
 The five open processing deals all returned zero GO matches during the live snapshot. Four of five lacked reviewed underwriting and all five lacked a reviewed negative-day count. Those missing fields can affect specific funders. Product variants and conditional underwriting still require comparison with original guidelines.
 
@@ -41,16 +41,16 @@ Use a Workspace-approved OAuth client and an offline refresh token granted with 
 | `PROCESSING_GMAIL_REFRESH_TOKEN` | Offline refresh token for the processing mailbox |
 | `PROCESSING_GMAIL_LABEL_ID` | Gmail label ID for synthetic correspondence |
 
-Manually import the label twice. Confirm the same response IDs appear once, verify the sender and exact PAC reference, review the terms, and confirm that an approved offer appears once. A document request or funding-related email should appear under reviewed correspondence.
+Import each page until the label is caught up. Subsequent imports use Gmail history. Expired history restarts the label scan, and the unique message ID prevents duplicate proposals. Confirm the same response IDs appear once, verify the sender and exact PAC reference, review the terms, and confirm that an approved offer appears once. A document request or funding-related email should appear under reviewed correspondence.
 
 ## Release order
 
 1. Verify the intended Vercel Preview target is connected to a disposable Supabase project. Keep provider pilots and production sender settings disabled until review and approval.
 2. Back up the target database and run the complete [activation preflight SQL](../supabase/release/pac-processing-activation-preflight.sql). Compare the inventory output with the owner's current list in production. The SQL is read-only.
-3. Apply the complete [Funder Master editor migration](../supabase/migrations/202611300001_funder_guideline_editor.sql), then the complete [reviewed correspondence migration](../supabase/migrations/202611300002_reviewed_funder_updates.sql). The migrations preserve the funder catalog and original guideline evidence.
+3. Apply the complete [Funder Master editor migration](../supabase/migrations/202611300001_funder_guideline_editor.sql), then the [reviewed correspondence migration](../supabase/migrations/202611300002_reviewed_funder_updates.sql), then the [statement coverage and mailbox migration](../supabase/migrations/202611300003_statement_coverage_and_mailbox_sync.sql). The migrations preserve the funder catalog and original guideline evidence.
 4. Run the complete [activation verification SQL](../supabase/release/pac-processing-activation-verify.sql) and the existing [processing verification SQL](../supabase/release/intelligent-processing-verify.sql). Confirm the inventory counts and inactive names match preflight. Apply the matching app in Preview only after approval.
 5. The branch disables automatic Vercel deployments through `vercel.json`. After Preview approval, re-enable deployment for this branch or explicitly deploy the tested commit to the disposable Preview. Run synthetic Resend, OpenAI and mailbox checks after their separate approvals. Use a real PDF containing synthetic figures for the OpenAI pilot and compare extracted periods, cents, page evidence and reviewer-approved inputs with independent calculations. Inspect delivery and inbox placement separately for Resend. Production sender or provider activation requires separate owner approval.
-6. Obtain approval before merging or deploying to production. Run preflight, apply the two migrations, run verification, then deploy the matching commit. Leave live flags disabled until the corresponding provider is approved. The changes are additive for application rollback. The prior RPC name remains available through the new wrapper, and the previous application can continue reviewing approvals and declines.
+6. Obtain approval before merging or deploying to production. Run preflight, apply the three migrations, run verification, then deploy the matching commit. Leave live flags disabled until the corresponding provider is approved. The changes are additive for application rollback. The prior RPC name remains available through the new wrapper, and the previous application can continue reviewing approvals and declines.
 
 ## Remaining checks
 

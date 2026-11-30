@@ -37,7 +37,10 @@ export function ProcessingReplyReview({ dealId, mode, replies, submissions }: {
     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card p-3">
       <p className="text-sm text-muted-foreground">Mailbox import is {mode === 'disabled' ? 'disabled' : mode === 'mock' ? 'in controlled mock mode' : 'read-only Gmail'}.</p>
       <Button disabled={pending || mode === 'disabled' || (mode === 'mock' && !dealId)} onClick={() =>
-        run(async () => `Examined ${await importProcessingReplies(dealId)} messages. Existing replies were retained.`)}>
+        run(async () => {
+          const {inserted, more} = await importProcessingReplies(dealId);
+          return `${inserted} new replies. ${more ? 'Import again to continue syncing.' : 'Mailbox is up to date.'}`;
+        })}>
         Import funder replies
       </Button>
     </div>

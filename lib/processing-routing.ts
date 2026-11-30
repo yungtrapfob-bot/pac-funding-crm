@@ -1,6 +1,7 @@
 import { evaluateFunders, type FunderMasterRecord } from './funder-routing.ts';
 
 type UnderwritingDeal = {
+  verified_statement_months?: number | null;
   monthly_revenue?: number | null; time_in_business_months?: number | null;
   fico?: number | null; positions?: number | null; nsf_count?: number | null;
   deposits?: number | null; state?: string | null; industry?: string | null;
@@ -12,6 +13,7 @@ export function routingInputs(deal: UnderwritingDeal) {
   const financial = (value?: number | null) => deal.underwriting_reviewed && value === 0 ? 0 : positive(value);
   const legacyRequest = deal.internal_notes?.match(/Requested funding amount:\s*\$?([\d,]+(?:\.\d+)?)/i)?.[1];
   return {
+    verifiedStatementMonths: deal.verified_statement_months ?? null,
     monthlyRevenue: financial(deal.monthly_revenue),
     timeInBusinessMonths: positive(deal.time_in_business_months),
     fico: positive(deal.fico),

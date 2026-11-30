@@ -212,3 +212,58 @@ test('inbox extraction proposes update details and withholds conflicting terms',
   assert.equal(conflict.amount, null);
   assert.equal(conflict.mismatch, true);
 });
+
+test('reviewed statement coverage respects state overrides, unknown evidence and alternative routes', () => {
+  const fit=(rule,local,months,state='CA',positions=0)=>evaluateProcessingFunders([{
+    ...funder, matrix_row:{...funder.matrix_row,'Statement Months Required':rule,'Statement Months (NY/CA)':local}
+  }],{...deal,state,positions,verified_statement_months:months})[0].fit;
+  assert.equal(fit('3','4',4),'YES');
+  assert.equal(fit('3','4',3),'NO');
+  assert.equal(fit('3','4',null),'MAYBE');
+  assert.equal(fit('3','4',3,'FL'),'YES');
+  assert.equal(fit('3','NY=4',3,'NY'),'NO');
+  assert.equal(fit('3','NY=4',3,'CA'),'YES');
+  assert.equal(fit('3','CA: 4; NY not specified',12,'NY'),'MAYBE');
+  assert.equal(fit('3-4 months depending on state','Not specified',4),'MAYBE');
+  assert.equal(fit('3+ (or bank integration)','Not specified',2),'MAYBE');
+  assert.equal(fit('3+ (or bank integration)','Not specified',3),'YES');
+  assert.equal(fit('3','MTD + last 3 months bank statements',4),'MAYBE');
+  assert.equal(fit('3','10000',12),'MAYBE');
+  assert.equal(fit('3','NY=6',5,'New York'),'NO');
+  assert.equal(fit('1st position requires 6 months statements; otherwise not specified','4 months required for CA & NY',4),'NO');
+  assert.equal(fit('1st position requires 6 months statements; otherwise not specified','4 months required for CA & NY',4,'CA',1),'YES');
+  assert.equal(fit('1st position requires 6 months statements; otherwise not specified','Unknown',5),'NO');
+  assert.equal(fit('1st position requires 6 months statements; otherwise not specified','Unknown',6),'YES');
+});
+
+test('ordinary offer prose proposes terms and retains conflicting or conditional decisions for review', async () => {
+  const {extractFunderReply}=await import('../lib/funder-replies.ts');
+  const text='We can approve $25,000 on a 1.20 factor, paid at $1,000 weekly over 30 weeks. Please send a voided check.';
+  const reply=extractFunderReply({text});
+  assert.deepEqual([reply.kind,reply.amount,reply.factor,reply.payment,reply.frequency,reply.term,reply.requestedDocuments],
+    ['approved',25000,1.2,1000,'weekly','30 weeks','a voided check']);
+  assert.equal(extractFunderReply({text:'We have declined the file.'}).kind,'declined');
+  assert.equal(extractFunderReply({text:'Please send a July statement.'}).kind,'documents_requested');
+  assert.equal(extractFunderReply({text:'Decision: approved\nStatus: declined'}).kind,'other');
+  assert.equal(extractFunderReply({text:'We can offer $30k.'}).amount,30000);
+  assert.equal(extractFunderReply({text:'We can approve $25k subject to verification.'}).kind,'other');
+  const conflict=extractFunderReply({text:text+'\nApproved amount: $31,000'});
+  assert.equal(conflict.amount,null); assert.equal(conflict.mismatch,true);
+  assert.equal(extractFunderReply({text:'Unable to approve.\n> We can approve $25k.'}).kind,'declined');
+});
+
+test('Gmail follows full and incremental pages, preserves arrivals, and recovers expired histories', async () => {
+  const {gmailPage,GmailReadError}=await import('../lib/gmail-sync.ts');
+  let pages=0;
+  const first=await gmailPage(async path=>{assert.match(path,/labelIds=QA/);pages++;return {
+    messages:Array.from({length:11},(_,i)=>({id:String(i)})), nextPageToken:'next'}},null,'100','QA');
+  assert.equal(first.ids.length,11);assert.equal(first.next.historyId,'100');
+  const last=await gmailPage(async path=>{assert.match(path,/pageToken=next/);pages++;return {messages:[{id:'12'}]}},first.next,'102','QA');
+  const delta=await gmailPage(async path=>{assert.match(path,/startHistoryId=100/);pages++;return {historyId:'103',history:[
+    {labelsAdded:[{message:{id:'13'},labelIds:['QA']},{message:{id:'14'},labelIds:['other']}]},
+    {messagesAdded:[{message:{id:'13'}}]}]}},last.next,'103','QA');
+  assert.deepEqual(delta.ids,['13']);assert.equal(delta.next.historyId,'103');assert.equal(pages,3);
+  const reset=await gmailPage(async()=>{throw new GmailReadError(404)},delta.next,'200','QA');
+  assert.deepEqual(reset.next,{phase:'full',historyId:'200'});
+  await assert.rejects(gmailPage(async()=>{throw new GmailReadError(503)},last.next,'200','QA'));
+});

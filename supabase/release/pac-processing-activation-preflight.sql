@@ -1,4 +1,4 @@
--- Read-only. Run before both activation migrations.
+-- Read-only. Run before the activation migrations.
 select 'Admin authorization and funder catalog' as check_name,
   case when to_regprocedure('public.crm_role()') is not null
     and to_regclass('public.funder_master') is not null
@@ -16,6 +16,8 @@ select 'Existing response workflow',
 union all
 select 'Activation migrations are unapplied',
   case when to_regclass('public.funder_guideline_history') is null
+    and to_regclass('public.processing_mailbox_sync') is null
+    and to_regprocedure('public.crm_confirm_application_documents(uuid,integer,text)') is not null
     and to_regprocedure('public.crm_apply_funder_response_offer(uuid,uuid,text,jsonb)') is null
     then 'PASS' else 'FAIL' end;
 

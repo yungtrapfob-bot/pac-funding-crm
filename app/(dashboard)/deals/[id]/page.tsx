@@ -4,6 +4,7 @@ import type { FinancialSummary } from '@/lib/document-analysis';
 import { emailMode } from '@/lib/email-provider';
 import { originalFilename, selectedPackageFiles } from '@/lib/funder-submissions';
 import { readFunderInventory } from '@/lib/funder-inventory';
+import { reviewedStatementMonths } from '@/lib/reviewed-statement-months';
 import { evaluateProcessingFunders } from '@/lib/processing-routing';
 import { DealStageControls } from '@/components/deals/deal-stage-controls';
 import { ApplicationDocumentReview, UploadDocumentsButton } from '@/components/deals/application-document-review';
@@ -179,13 +180,14 @@ export default async function DealDetailPage({
   const requestedAmount = extractRequestedAmountFromInternalNotes(
     deal.internal_notes,
   );
-  const [underwriting, analyses] = isAdmin ? await Promise.all([
+  const [underwriting, analyses, coverage] = isAdmin ? await Promise.all([
     supabase.from('processing_underwriting').select('average_daily_balance,negative_days').eq('deal_id',deal.id).maybeSingle(),
     supabase.from('processing_document_analyses').select('id,status,summary,document_ids,version,created_at')
       .eq('deal_id',deal.id).order('created_at',{ ascending:false }).limit(10),
-  ]) : [{ data: null }, { data: [] }];
+    reviewedStatementMonths(supabase, [deal.id]),
+  ]) : [{ data: null }, { data: [] }, new Map<string, number>()];
   const reviewed = underwriting.data;
-  const routingResults = evaluateProcessingFunders(funders, { ...deal, negative_days: reviewed?.negative_days, underwriting_reviewed: Boolean(reviewed) });
+  const routingResults = evaluateProcessingFunders(funders, { ...deal, verified_statement_months: coverage.get(deal.id), negative_days: reviewed?.negative_days, underwriting_reviewed: Boolean(reviewed) });
   const field = (value: string | number | null | undefined) => value == null ? '' : String(value);
   const reviewedField = (value: number | null | undefined) => !reviewed && value === 0 ? '' : field(value);
   const financeValues = {
