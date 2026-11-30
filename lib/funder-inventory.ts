@@ -4,7 +4,7 @@ import { normalizeSubmissionMethod, type FunderMasterRecord } from '@/lib/funder
 
 export const funderKey = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 
-type Master = FunderMasterRecord & { id: string };
+type Master = FunderMasterRecord & { id: string; updated_at: string; guideline_overrides?: Record<string, string> };
 type Config = {
   funder_key: string; submission_method: string; primary_submission_email: string | null;
   submission_cc: string | null; submission_bcc: string | null; subject_template: string;
@@ -31,6 +31,8 @@ export async function readFunderInventory(supabase: Awaited<ReturnType<typeof cr
       ...row,
       ...config,
       id: row.id,
+      originalMatrix: row.matrix_row,
+      matrix_row: { ...row.matrix_row, ...row.guideline_overrides },
       funder_name: row.funder_name,
       key,
       configurationAmbiguous: ambiguous,

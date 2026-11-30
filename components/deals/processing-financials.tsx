@@ -85,18 +85,18 @@ export function ProcessingFinancials({ dealId, initial, company, runs, mode, rea
       {!!report.months.length && <>
         <div className="overflow-x-auto rounded border border-border">
           <table className="w-full min-w-[680px] text-left text-xs">
-            <thead className="bg-muted"><tr>{['Period','Deposits','Qualifying revenue','Count','Avg daily balance','Negative days','NSFs','Suspected MCA'].map(header => <th className="p-2" key={header}>{header}</th>)}</tr></thead>
+            <thead className="bg-muted"><tr>{['Period','Deposits','Qualifying revenue','Count','Avg daily balance','Negative days','NSFs','Returns','Suspected MCA'].map(header => <th className="p-2" key={header}>{header}</th>)}</tr></thead>
             <tbody>{report.months.map(month => <tr key={month.start + month.source} className="border-t border-border">
               <td className="p-2"><Link prefetch={false} className="text-primary underline" href={`/api/deal-files/${run.document_ids[month.source]}`}>{month.start} to {month.end}</Link></td>
               <td className="p-2">{money(month.deposits)}</td><td className="p-2">{money(month.qualifyingRevenue)}</td>
               <td className="p-2">{month.depositCount}</td><td className="p-2">{money(month.averageBalance)}</td>
-              <td className="p-2">{month.negativeDays ?? 'Unavailable'}</td><td className="p-2">{month.nsfs}</td>
+              <td className="p-2">{month.negativeDays ?? 'Unavailable'}</td><td className="p-2">{month.nsfs}</td><td className="p-2">{month.returns}</td>
               <td className="p-2">{money(month.potentialMca.reduce((sum,row) => sum - row.amount,0))}</td>
             </tr>)}
             {report.averages && <tr className="border-t border-border bg-muted/30 font-medium">
               <td className="p-2">Period averages</td><td className="p-2">—</td><td className="p-2">{money(report.averages.qualifyingRevenue)}</td>
               <td className="p-2">{report.averages.deposits}</td><td className="p-2">{money(report.averages.dailyBalance)}</td>
-              <td className="p-2">{report.averages.negativeDays}</td><td className="p-2">{report.averages.nsfs}</td><td className="p-2">—</td>
+              <td className="p-2">{report.averages.negativeDays}</td><td className="p-2">{report.averages.nsfs}</td><td className="p-2">—</td><td className="p-2">—</td>
             </tr>}</tbody>
           </table>
         </div>

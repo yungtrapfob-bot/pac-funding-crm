@@ -5,8 +5,9 @@ import { DEFAULT_DEAL_INPUTS, FunderMasterTable } from '@/components/admin/funde
 import { readFunderInventory } from '@/lib/funder-inventory';
 import { routingInputs } from '@/lib/processing-routing';
 import { updateFunderSubmissionConfig } from '@/actions/funders';
+import { FunderGuidelineEditor } from '@/components/admin/funder-guideline-editor';
 
-type SearchParams = { search?: string; dealId?: string; configSaved?: string; configError?: string; funder?: string; config?: string };
+type SearchParams = { search?: string; dealId?: string; configSaved?: string; configError?: string; funder?: string; config?: string; guideline?: string; guidelineSaved?: string; guidelineError?: string };
 
 const fieldValue = (value: unknown) => value == null ? '' : String(value);
 
@@ -45,6 +46,12 @@ export default async function AdminFundersPage({ searchParams: pendingSearchPara
   const active = effectiveFunders.filter(funder => funder.is_active);
   const inactive = effectiveFunders.filter(funder => !funder.is_active);
   const selected = effectiveFunders.find(funder => funder.id === searchParams.config);
+  const editing = effectiveFunders.find(funder => funder.id === searchParams.guideline);
+  const history = editing
+    ? await supabase.from('funder_guideline_history')
+      .select('id,changed_at,source_note,previous_guideline,saved_guideline')
+      .eq('funder_id', editing.id).order('changed_at', { ascending: false }).order('id', { ascending: false }).limit(30)
+    : null;
   const emailMissing = active.filter(funder => funder.submission_method === 'email' && !funder.primary_submission_email).length;
   const methodMissing = active.filter(funder => funder.submission_method === 'tbd').length;
   const portalMissing = active.filter(funder => ['portal','manual_portal'].includes(funder.submission_method) && !funder.portal_url).length;
@@ -53,12 +60,19 @@ export default async function AdminFundersPage({ searchParams: pendingSearchPara
 
   return (
     <div className="space-y-6">
-      <div>
+      <div className="flex flex-wrap items-start justify-between gap-3"><div>
         <h1 className="text-2xl font-semibold">Funder Master</h1>
         <p className="text-sm text-muted-foreground">
           Compare active funders and open a row for the recorded guidelines and submission settings.
         </p>
       </div>
+      <Link href={{ pathname: '/admin/funders', query: { guideline: 'new' }, hash: 'guideline-editor' }}
+        className="rounded-md border px-3 py-2 text-sm font-medium">Add funder</Link>
+      </div>
+
+      {(editing || searchParams.guideline === 'new') && <FunderGuidelineEditor key={searchParams.guideline}
+        funder={editing} history={history?.data ?? []} saved={searchParams.guidelineSaved === '1'} error={searchParams.guidelineError} />}
+      {history?.error && <p role="alert" className="text-sm text-red-800">Guideline history could not be loaded.</p>}
 
       <section id="submission-config" className="rounded-xl border bg-card p-4 text-sm">
         <h2 className="font-semibold">Submission configuration</h2>
@@ -108,7 +122,10 @@ export default async function AdminFundersPage({ searchParams: pendingSearchPara
                   <div key={label}><dt className="font-medium">{label}</dt><dd className="text-muted-foreground">{String(value)}</dd></div>
                 ))}
               </dl>
-              <Link href={{ pathname: '/admin/funders', query: { config: funder.id, dealId: searchParams.dealId }, hash: 'submission-config' }} className="text-primary underline">Submission settings</Link>
+              <div className="flex gap-3">
+                <Link href={{ pathname: '/admin/funders', query: { guideline: funder.id, dealId: searchParams.dealId }, hash: 'guideline-editor' }} className="text-primary underline">Edit guidelines</Link>
+                <Link href={{ pathname: '/admin/funders', query: { config: funder.id, dealId: searchParams.dealId }, hash: 'submission-config' }} className="text-primary underline">Submission settings</Link>
+              </div>
             </details>
           ))}
         </div>

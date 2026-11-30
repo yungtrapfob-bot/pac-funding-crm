@@ -85,6 +85,55 @@ try {
     await region.getByRole('status').filter({hasText:'Saved.'}).waitFor();
     await region.getByLabel('Sales action').locator('option:checked').filter({hasText:'Choose action'}).waitFor({state:'attached'});
   };
+  if (process.env.QA_PROCESSING_CHECKPOINT === 'yes') {
+    const funderName = `Synthetic guideline ${nonce}`;
+    await admin.goto(base + '/admin/funders');
+    await admin.getByRole('link', { name: 'Add funder' }).click();
+    const editor = admin.locator('#guideline-editor');
+    await editor.getByLabel('Funder or program name').fill(funderName);
+    await editor.getByLabel('Active in routing').check();
+    await editor.getByLabel('Minimum monthly revenue').fill('25000');
+    await editor.getByLabel('Eligible positions').fill('1st 2nd');
+    await editor.getByLabel('Guideline source or reason for change').fill('Synthetic price sheet, page 2.');
+    await editor.getByRole('button', { name: 'Save guideline' }).click();
+    await editor.getByRole('status').getByText('Guideline saved.').waitFor();
+    const created = must(await service.from('funder_master').select('id,is_active,updated_at,matrix_row').eq('funder_name', funderName).single());
+    assert.equal(created.is_active, true);
+    const before = must(await service.from('funder_master').update({ matrix_row: { Evidence: 'Synthetic immutable guideline' } })
+      .eq('id', created.id).select('matrix_row').single());
+    await admin.reload();
+    const previousVersion = await editor.locator('[name=expected_updated_at]').inputValue();
+    await editor.getByLabel('Active in routing').uncheck();
+    await editor.getByLabel('Minimum monthly revenue').fill('27000');
+    await editor.getByText('Statement coverage, pricing, terms, and other guidelines').click();
+    await editor.getByLabel('Commissions').fill('Synthetic 8 points');
+    await editor.getByLabel('Guideline source or reason for change').fill('Synthetic revised price sheet, page 4.');
+    await editor.getByRole('button', { name: 'Save guideline' }).click();
+    await admin.waitForFunction(version => {
+      const input = document.querySelector('#guideline-editor input[name=expected_updated_at]');
+      return input && input.value !== version;
+    }, previousVersion);
+    await editor.getByRole('status').getByText('Guideline saved.').waitFor();
+    const revised = must(await service.from('funder_master').select('is_active,min_monthly_revenue,matrix_row,guideline_overrides')
+      .eq('id', created.id).single());
+    assert.equal(revised.is_active, false);
+    assert.equal(revised.min_monthly_revenue, 27000);
+    assert.deepEqual(revised.matrix_row, before.matrix_row);
+    assert.equal(revised.guideline_overrides.Commissions, 'Synthetic 8 points');
+    const repGuidelines = await stranger.client.rpc('crm_save_funder_guideline', {
+      target_id: created.id, expected_updated_at: created.updated_at, guideline: {}, source_note: 'Synthetic unauthorized attempt',
+    });
+    assert.ok(repGuidelines.error);
+    const history = must(await stranger.client.from('funder_guideline_history').select('id').eq('funder_id', created.id));
+    assert.equal(history.length, 0);
+    await editor.getByText('Recent guideline history').click();
+    await editor.getByText('Synthetic revised price sheet, page 4.').waitFor();
+    await admin.setViewportSize({ width: 1440, height: 900 });
+    assert.ok(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await editor.evaluate(element => element.scrollIntoView({ block: 'start' }));
+    await admin.screenshot({ path: join(process.env.QA_SCREENSHOT_DIR ?? '/tmp', 'funder-guideline-editor.png') });
+    console.log('PASS Funder Master add, edit, deactivate, source evidence, history and rep restrictions.');
+  }
   await rep.goto(base+'/hot-leads/new');
   await fill(rep,{business_name:name,owner_name:'Synthetic QA',phone:'5550100199',email:'qa@example.test',notes:'First conversation'});
   await rep.getByRole('button',{name:/create/i}).click();
@@ -261,6 +310,7 @@ try {
         if (decision === 'approval') {
           await reply.getByLabel('Approved amount').fill('20000');
           await reply.getByLabel('Total payback').fill('25000');
+          await reply.getByLabel('Origination fee').fill('250');
         }
         await reply.getByLabel('I verified the sender, deal, and offer terms').check();
         await reply.getByRole('button', { name:'Save reviewed response' }).click();
@@ -271,6 +321,32 @@ try {
       assert.equal(reviewedOffers.find(offer => offer.decision === 'approval').approval_amount, 20000);
       const owner = await session(opener.email);
       assert.equal(must(await owner.client.from('processing_funder_responses').select('id').in('id',mockRows.map(row => row.id))).length,0);
+      const approved = must(await service.from('processing_funder_responses').select('reviewed_origination_fee')
+        .eq('id', mockRows.find(row => row.proposal.kind === 'approved').id).single());
+      assert.equal(approved.reviewed_origination_fee, 250);
+      const request = must(await service.from('processing_funder_responses').insert({
+        provider: 'mock', external_id: `qa-doc-request-${nonce}`, sender: 'funder@example.test',
+        subject: 'Synthetic document request', excerpt: 'Additional documents: July statement',
+        proposal: { kind: 'documents_requested', requestedDocuments: 'July statement' },
+        confidence: 'reference_needs_sender_review', proposed_submission: logs.find(row => row.status === 'sent').id,
+      }).select('id').single());
+      await admin.reload();
+      const update = admin.locator('details').filter({ hasText: 'Synthetic document request' });
+      await update.locator('summary').click();
+      await update.getByLabel('Review decision').selectOption('documents_requested');
+      await update.getByLabel('I verified the sender, deal, and offer terms').check();
+      await update.getByRole('button', { name: 'Save reviewed response' }).click();
+      await admin.getByRole('status').getByText('Reviewed response recorded.').waitFor();
+      const recorded = must(await service.from('processing_funder_responses').select('reviewed_kind,reviewed_details,offer_id')
+        .eq('id', request.id).single());
+      assert.deepEqual(recorded, { reviewed_kind: 'documents_requested', reviewed_details: 'July statement', offer_id: null });
+      assert.equal(must(await service.from('offers').select('id').eq('deal_id',deal)).length, 2);
+      await admin.goto(base + '/deals/' + deal + '?context=processing&tab=tracker');
+      await admin.getByRole('heading', { name: 'Reviewed correspondence' }).waitFor();
+      await admin.getByText('July statement', { exact: true }).waitFor();
+      await admin.screenshot({ path: join(process.env.QA_SCREENSHOT_DIR ?? '/tmp', 'processing-dip-tracker.png') });
+      await admin.goto(base + '/admin/processing/responses?deal=' + deal);
+      console.log('PASS reviewed documents request appears in Digital DIP without writing an offer.');
       await admin.screenshot({path:join(process.env.QA_SCREENSHOT_DIR ?? '/tmp','processing-reply-review.png')});
       await admin.goto(base+'/deals/'+deal);
       console.log('PASS inbox duplicate prevention, human review, approved and declined DIP offers, and rep isolation.');

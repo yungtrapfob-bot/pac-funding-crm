@@ -55,16 +55,20 @@ export function gmailProcessingMailbox(): ProcessingMailbox {
         throw new Error('Gmail must be authorized with the gmail.readonly scope.');
       }
       async function read(path: string) {
-        const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages' + path, {
+        const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me' + path, {
           headers: { Authorization: `Bearer ${token.access_token}` }, signal: AbortSignal.timeout(8_000),
         });
         if (!response.ok) throw new Error('Could not read the configured mailbox label.');
         return response.json();
       }
+      const profile = await read('/profile') as { emailAddress?: string };
+      if (profile.emailAddress?.toLowerCase() !== 'processing@paragonaltcap.com') {
+        throw new Error('Authorize the processing@paragonaltcap.com Gmail mailbox.');
+      }
       const query = new URLSearchParams({ labelIds: process.env.PROCESSING_GMAIL_LABEL_ID ?? '', maxResults: '10' });
-      const page = await read('?' + query) as { messages?: { id: string }[] };
+      const page = await read('/messages?' + query) as { messages?: { id: string }[] };
       return Promise.all((page.messages ?? []).slice(0,10).map(async ({ id }) => {
-        const message = await read('/' + encodeURIComponent(id) + '?format=full') as { payload?: MimePart };
+        const message = await read('/messages/' + encodeURIComponent(id) + '?format=full') as { payload?: MimePart };
         const payload = message.payload ?? {};
         const headers = new Map((payload.headers ?? []).map(header => [header.name.toLowerCase(),header.value]));
         return {

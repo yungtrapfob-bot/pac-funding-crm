@@ -1,0 +1,7 @@
+{
+  "git": {
+    "deploymentEnabled": {
+      "pac-processing-activation": false
+    }
+  }
+}

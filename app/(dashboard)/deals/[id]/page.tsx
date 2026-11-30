@@ -210,6 +210,12 @@ export default async function DealDetailPage({
 
   if (isAdmin && openedFromProcessing) {
     const activeTab = ['submissions','tracker'].includes(searchParams.tab ?? '') ? searchParams.tab : 'financials';
+    const confirmedSubmissions = (submissionLogs ?? []).filter(log => log.status === 'sent');
+    const { data: reviewedUpdates, error: updateHistoryError } = activeTab === 'tracker' && confirmedSubmissions.length
+      ? await supabase.from('processing_funder_responses').select('id,final_submission,reviewed_kind,reviewed_details,reviewed_at')
+        .in('final_submission', confirmedSubmissions.map(log => log.id)).not('reviewed_details', 'is', null)
+        .order('reviewed_at', { ascending: false }).limit(20)
+      : { data: null, error: null };
     const tabs = { financials: 'Financial review', submissions: 'Recommendations and packages', tracker: 'Tracker and replies' };
     const counts = { YES: 0, MAYBE: 0, NO: 0 };
     for (const result of routingResults) counts[result.fit]++;
@@ -255,6 +261,14 @@ export default async function DealDetailPage({
       {activeTab === 'tracker' && <Card className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">Funder response tracker</h2>{repliesLink}</div>
         <FunderTracker id={deal.id} offers={offers ?? []} submissionLogs={submissionLogs ?? []} stage={dealStages[queueStage]} />
+        {updateHistoryError && <p role="alert" className="text-sm text-red-800">Reviewed updates are unavailable.</p>}
+        {!!reviewedUpdates?.length && <section className="rounded-md border px-3 py-2 text-sm">
+          <h3 className="font-medium">Reviewed correspondence</h3>
+          <ul className="divide-y">{reviewedUpdates.map(update => <li key={update.id} className="py-2">
+            <p className="font-medium">{confirmedSubmissions.find(log => log.id === update.final_submission)?.funder_name} · {update.reviewed_kind?.replaceAll('_', ' ')}</p>
+            <p className="whitespace-pre-wrap break-words text-muted-foreground">{update.reviewed_details}</p>
+          </li>)}</ul>
+        </section>}
       </Card>}
     </div>;
   }

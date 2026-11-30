@@ -52,6 +52,7 @@ const numeric = (min: number, max: number) => z.preprocess(
 const nullableText = z.string().trim().max(350).transform(value => value || null);
 const termsSchema = z.object({
   amount: numeric(.01, 9999999999.99), factor: numeric(1,100), payback: numeric(0,9999999999.99), payment: numeric(0,9999999999.99),
+  originationFee: numeric(0, 9999999999.99), reviewedDetails: nullableText,
   frequency: nullableText, term: nullableText, stipulations: nullableText, declineReason: nullableText,
   expiration: z.union([z.literal(''),z.iso.date()]).transform(value => value || null),
 });
@@ -59,7 +60,8 @@ const termsSchema = z.object({
 export async function reviewProcessingReply(id: string, form: FormData) {
   await requireRole(['admin']);
   z.guid().parse(id);
-  const decision = z.enum(['approval','decline','dismiss']).parse(form.get('decision'));
+  const decision = z.enum(['approval', 'decline', 'dismiss', 'acknowledged', 'underwriting',
+    'documents_requested', 'stipulations', 'contract_sent', 'funding_confirmation']).parse(form.get('decision'));
   const submissionId = decision === 'dismiss' ? null : z.guid().parse(form.get('submission'));
   if (decision !== 'dismiss' && form.get('checked') !== 'yes') throw new Error('Verify the sender, deal, and terms first.');
   const terms = decision === 'dismiss' ? {} : termsSchema.parse(Object.fromEntries(form));

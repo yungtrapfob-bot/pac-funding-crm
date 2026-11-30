@@ -253,6 +253,7 @@ export function FunderMasterTable({ funders, initialSearch = '', initialDealInpu
                           <span>Min FICO {result.minFico ?? '—'}</span>
                           <span>Min TIB {result.minTimeInBusinessMonths ?? '—'}</span>
                           <span>Max funding {money(result.maxFunding)}</span>
+                          <Link href={{ pathname: '/admin/funders', query: { guideline: funder.id, dealId }, hash: 'guideline-editor' }} className="mr-3 text-primary underline">Edit guidelines</Link>
                           <Link href={{ pathname: '/admin/funders', query: { config: funder.id, dealId }, hash: 'submission-config' }} className="text-primary underline">Submission settings</Link>
                         </div>
                         <div className="mt-4 grid gap-3 lg:grid-cols-3">

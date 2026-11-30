@@ -7,6 +7,7 @@ import { createClient } from '@/lib/supabase/server';
 import { z } from 'zod';
 import { readFunderInventory, funderKey } from '@/lib/funder-inventory';
 import { normalizeSubmissionMethod } from '@/lib/funder-routing';
+import { guidelineNumberFields, guidelineTextFields, supplementalGuidelines } from "@/lib/funder-guideline-fields";
 
 export async function updateFunderSubmissionConfig(formData: FormData) {
   await requireRole(['admin']);
@@ -58,4 +59,39 @@ export async function updateFunderSubmissionConfig(formData: FormData) {
 
   revalidatePath('/admin/funders');
   redirect(`/admin/funders?configSaved=${encodeURIComponent(funderName)}`);
+}
+
+export async function saveFunderGuideline(formData: FormData) {
+  await requireRole(['admin']);
+  const text = (name: string) => String(formData.get(name) ?? '').trim();
+  const targetId = z.union([z.literal(''), z.uuid()]).parse(text('target_id'));
+  const version = targetId ? z.iso.datetime({ offset: true }).parse(text('expected_updated_at')) : null;
+  const source = z.string().min(1).max(1000).parse(text('source_note'));
+  const guideline: Record<string, unknown> = {
+    is_active: formData.get('master_active') === 'on',
+    funder_name: targetId ? null : z.string().min(1).max(150).parse(text('funder_name')),
+  };
+  for (const field of Object.keys(guidelineTextFields)) {
+    guideline[field] = z.string().max(2000).parse(text(field)) || null;
+  }
+  for (const [field, limits] of Object.entries(guidelineNumberFields)) {
+    const value = text(field);
+    const number = z.number().min(limits.min).max(limits.max);
+    guideline[field] = value ? (limits.step === 1 ? number.int() : number).parse(Number(value)) : null;
+  }
+  guideline.guideline_overrides = Object.fromEntries(supplementalGuidelines.flatMap(field => {
+    const value = z.string().max(1000).parse(text(field));
+    return value ? [[field, value]] : [];
+  }));
+  const supabase = await createClient();
+  const { data: id, error } = await supabase.rpc('crm_save_funder_guideline', {
+    target_id: targetId || null, expected_updated_at: version, guideline, source_note: source,
+  });
+  if (error || !id) {
+    redirect(`/admin/funders?guideline=${targetId || 'new'}&guidelineError=${error?.code === 'P0001' ? encodeURIComponent(error.message) : 'Could%20not%20save%20the%20guideline.'}#guideline-editor`);
+  }
+  revalidatePath('/admin/funders');
+  revalidatePath('/admin/processing');
+  revalidatePath('/deals/[id]', 'page');
+  redirect(`/admin/funders?guideline=${id}&guidelineSaved=1#guideline-editor`);
 }
